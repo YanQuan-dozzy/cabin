@@ -62,10 +62,11 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 ## 3. Continuous integration
 
-`.github/workflows/core.yml` defines two jobs:
+`.github/workflows/core.yml` defines three jobs:
 
 - `test` (`ubuntu-latest`): unit tests and `clippy --all-targets -- -D warnings` for the four pure-logic crates (`cabin-core`, `cabin-search`, `cabin-thumbs`, `cabin-dedupe`).
 - `windows` (`windows-latest`): `cargo test --workspace --exclude cabin-shell-win`, single-threaded `cabin-shell-win` tests with environment-dependent cases skipped, and workspace-wide `clippy --all-targets -- -D warnings`.
+- `windows-arm64` (`windows-latest`): ARM64 cross-compilation and packaging smoke — `cargo check --workspace --all-targets --target aarch64-pc-windows-msvc`, a debug build of `cabin`, then both packaging scripts with `-Architecture arm64` and checks on artifact names and the manifest architecture. The x64 runner cannot execute arm64 test binaries; runtime behavior still needs verification on real Windows 11 ARM64 hardware.
 
 Documentation-only changes (`docs/**` and any `*.md`) do not trigger CI. CI does not start the GUI or take screenshots; visual and interaction checks still happen on real machines.
 

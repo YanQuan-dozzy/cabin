@@ -17,6 +17,9 @@
     要「一个文件分发」就用 MSIX（tools/msix/package.ps1）。
 .PARAMETER Configuration
     构建配置，Debug / Release，默认 Release。
+.PARAMETER Architecture
+    目标架构，x64 / arm64，默认 x64（与既有发布产物一致）。
+    与宿主架构不一致时会自动加 `--target` 交叉编译。
 .PARAMETER SkipBuild
     直接用现有产物打包（调试打包脚本时用）。
 .PARAMETER NoZip
@@ -28,6 +31,8 @@
 param(
     [ValidateSet('Debug', 'Release')]
     [string]$Configuration = 'Release',
+    [ValidateSet('x64', 'arm64')]
+    [string]$Architecture = 'x64',
     [switch]$SkipBuild,
     [switch]$NoZip
 )
@@ -40,6 +45,16 @@ $root = if ($PSScriptRoot) {
 }
 Set-Location $root
 
+# 只有交叉构建才加 `--target`：x64 机器上打默认 x64 包仍落 target/<config>，
+# 不改变既有产物路径；ARM64 包落 target/aarch64-pc-windows-msvc/<config>。
+$triple = @{ x64 = 'x86_64-pc-windows-msvc'; arm64 = 'aarch64-pc-windows-msvc' }[$Architecture]
+$hostArch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }
+$cross = $Architecture -ne $hostArch
+$bin = Join-Path $root "target/$($Configuration.ToLower())"
+if ($cross) {
+    $bin = Join-Path $root "target/$triple/$($Configuration.ToLower())"
+}
+
 if (-not $SkipBuild) {
     # 运行中的实例会锁住 exe / DLL，链接阶段会失败（同 run.ps1、package.ps1）。
     $running = @(Get-Process -Name cabin -ErrorAction SilentlyContinue)
@@ -49,18 +64,20 @@ if (-not $SkipBuild) {
         $running | Wait-Process -ErrorAction SilentlyContinue
     }
 
-    Write-Host "[cabin] cargo build -p cabin --$($Configuration.ToLower())" -ForegroundColor Cyan
+    $cargoArgs = @('build', '-p', 'cabin')
     if ($Configuration -eq 'Release') {
-        cargo build -p cabin --release
-    } else {
-        cargo build -p cabin
+        $cargoArgs += '--release'
     }
+    if ($cross) {
+        $cargoArgs += @('--target', $triple)
+    }
+    Write-Host "[cabin] cargo $($cargoArgs -join ' ')" -ForegroundColor Cyan
+    & cargo @cargoArgs
     if ($LASTEXITCODE -ne 0) {
         throw "构建失败（cargo exit $LASTEXITCODE）"
     }
 }
 
-$bin = Join-Path $root "target/$($Configuration.ToLower())"
 $exe = Join-Path $bin 'cabin.exe'
 if (-not (Test-Path $exe)) {
     throw "找不到 $exe；先构建，或检查 -Configuration"
@@ -73,7 +90,7 @@ if (-not $versionLine) {
 }
 $version = $versionLine.Matches[0].Groups[1].Value
 
-$name = "Cabin-$version-win-x64"
+$name = "Cabin-$version-win-$Architecture"
 $dist = Join-Path $root 'dist'
 $stage = Join-Path $dist $name
 if (Test-Path $stage) {
@@ -99,7 +116,7 @@ Get-ChildItem $bin | ForEach-Object {
 
 # 解压后双击即可用：附一份最短说明，省得拿到 zip 的人翻仓库。
 @"
-Cabin $version（$Configuration / win-x64）
+Cabin $version（$Configuration / win-$Architecture）
 
 双击 cabin.exe 运行。运行时 DLL 必须和 exe 待在同一个目录，
 不要只把 cabin.exe 单独拷走（Windows App SDK 是 self-contained 部署）。

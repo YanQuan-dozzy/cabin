@@ -3,7 +3,8 @@
     Cabin 的 MSIX 清单。
 
     - 打包脚本（tools/msix/package.ps1）会把 Identity/@Version 的 __VERSION__ 换成
-      workspace 版本号 + ".0"（MSIX 要求四段）。
+      workspace 版本号 + ".0"（MSIX 要求四段），并把 ProcessorArchitecture 的 __ARCH__
+      换成目标架构（x64 / arm64）。
     - Publisher 必须与签名证书的 Subject 完全一致，默认用的开发证书是 CN=Cabin。
      换成正式证书时，这两处要一起改。
     - 应用是 self-contained 的 Win32 程序，走 Windows.FullTrustApplication，
@@ -19,7 +20,7 @@
       Name="Cabin.FileManager"
       Publisher="CN=Cabin"
       Version="__VERSION__"
-      ProcessorArchitecture="x64" />
+      ProcessorArchitecture="__ARCH__" />
 
   <Properties>
     <DisplayName>Cabin</DisplayName>

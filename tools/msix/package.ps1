@@ -10,6 +10,9 @@
     打包不需要管理员权限；安装才需要（证书要进「受信任人」，或用开发者模式做松散注册）。
 .PARAMETER Configuration
     构建配置，Debug / Release，默认 Release。
+.PARAMETER Architecture
+    目标架构，x64 / arm64，默认 x64。清单的 ProcessorArchitecture 与产物文件名都跟着它走；
+    与宿主架构不一致时会自动加 `--target` 交叉编译。
 .PARAMETER SkipBuild
     直接用现有产物打包（调试打包脚本时用，省一次构建）。
 .PARAMETER Sign
@@ -27,6 +30,8 @@
 param(
     [ValidateSet('Debug', 'Release')]
     [string]$Configuration = 'Release',
+    [ValidateSet('x64', 'arm64')]
+    [string]$Architecture = 'x64',
     [switch]$SkipBuild,
     [switch]$Sign,
     [string]$CertPath,
@@ -41,6 +46,15 @@ $root = if ($PSScriptRoot) {
 }
 Set-Location $root
 
+# 同 package-exe.ps1：只有交叉构建才加 `--target`，默认 x64 构建仍走 target/<config>。
+$triple = @{ x64 = 'x86_64-pc-windows-msvc'; arm64 = 'aarch64-pc-windows-msvc' }[$Architecture]
+$hostArch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }
+$cross = $Architecture -ne $hostArch
+$bin = Join-Path $root "target/$($Configuration.ToLower())"
+if ($cross) {
+    $bin = Join-Path $root "target/$triple/$($Configuration.ToLower())"
+}
+
 # 只在真构建时结束运行中的实例：DLL / exe 被占用会让链接失败（同 run.ps1）。
 if (-not $SkipBuild) {
     $running = @(Get-Process -Name cabin -ErrorAction SilentlyContinue)
@@ -50,18 +64,20 @@ if (-not $SkipBuild) {
         $running | Wait-Process -ErrorAction SilentlyContinue
     }
 
-    Write-Host "[cabin] cargo build -p cabin --$($Configuration.ToLower())" -ForegroundColor Cyan
+    $cargoArgs = @('build', '-p', 'cabin')
     if ($Configuration -eq 'Release') {
-        cargo build -p cabin --release
-    } else {
-        cargo build -p cabin
+        $cargoArgs += '--release'
     }
+    if ($cross) {
+        $cargoArgs += @('--target', $triple)
+    }
+    Write-Host "[cabin] cargo $($cargoArgs -join ' ')" -ForegroundColor Cyan
+    & cargo @cargoArgs
     if ($LASTEXITCODE -ne 0) {
         throw "构建失败（cargo exit $LASTEXITCODE）"
     }
 }
 
-$bin = Join-Path $root "target/$($Configuration.ToLower())"
 $exe = Join-Path $bin 'cabin.exe'
 if (-not (Test-Path $exe)) {
     throw "找不到 $exe；先构建，或检查 -Configuration"
@@ -96,9 +112,9 @@ Copy-Item $exe $stage
 Get-ChildItem $bin -Filter '*.dll' -File | Copy-Item -Destination $stage
 Get-ChildItem $bin -Filter '*.pri' -File -ErrorAction SilentlyContinue | Copy-Item -Destination $stage
 
-# 清单版本替换。用无 BOM 的 UTF-8 写，makeappx 对 BOM 的容忍度不稳定。
+# 清单版本与架构替换。用无 BOM 的 UTF-8 写，makeappx 对 BOM 的容忍度不稳定。
 $manifest = Get-Content (Join-Path $root 'packaging/AppxManifest.xml') -Raw -Encoding UTF8
-$manifest = $manifest.Replace('__VERSION__', $packageVersion)
+$manifest = $manifest.Replace('__VERSION__', $packageVersion).Replace('__ARCH__', $Architecture)
 $manifestPath = Join-Path $stage 'AppxManifest.xml'
 [IO.File]::WriteAllText($manifestPath, $manifest, (New-Object System.Text.UTF8Encoding($false)))
 
@@ -110,7 +126,7 @@ if (-not $makeappx) {
     throw '找不到 makeappx.exe，请安装 Windows SDK（含「MSIX 打包工具」）'
 }
 
-$msix = Join-Path $outDir ("Cabin-{0}-x64.msix" -f $version)
+$msix = Join-Path $outDir ("Cabin-{0}-{1}.msix" -f $version, $Architecture)
 Write-Host "[cabin] makeappx pack -> $msix" -ForegroundColor Cyan
 & $makeappx.FullName pack /o /d $stage /p $msix
 if ($LASTEXITCODE -ne 0) {

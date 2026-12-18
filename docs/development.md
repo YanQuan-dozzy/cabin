@@ -62,10 +62,11 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 ## 3. 持续集成
 
-`.github/workflows/core.yml` 定义两个 job：
+`.github/workflows/core.yml` 定义三个 job：
 
 - `test`（`ubuntu-latest`）：运行四个纯逻辑 crate（`cabin-core`、`cabin-search`、`cabin-thumbs`、`cabin-dedupe`）的单元测试与 `clippy --all-targets -- -D warnings`。
 - `windows`（`windows-latest`）：运行 `cargo test --workspace --exclude cabin-shell-win`、串行且跳过环境相关用例的 `cabin-shell-win` 测试，以及全工作区 `clippy --all-targets -- -D warnings`。
+- `windows-arm64`（`windows-latest`）：ARM64 交叉编译与打包冒烟——`cargo check --workspace --all-targets --target aarch64-pc-windows-msvc`，debug 构建 `cabin`，再用 `-Architecture arm64` 跑便携版与 MSIX 打包脚本并校验产物名和清单架构。x64 runner 不能执行 arm64 测试二进制，运行期行为仍需在 Windows 11 ARM64 实机验收。
 
 只修改文档（`docs/**` 与任意 `*.md`）不会触发 CI。CI 不启动 GUI、不截图，视觉与交互仍需在实机确认。
 

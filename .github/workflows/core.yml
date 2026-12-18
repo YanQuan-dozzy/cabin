@@ -1,4 +1,5 @@
 # CI：纯逻辑 crate 在 Linux 上测试更快；Windows 专属 crate 在 windows-latest 上测试。
+# windows-arm64 只做 ARM64 交叉编译与打包冒烟（x64 runner 不能执行 arm64 测试二进制）。
 # 只修改文档（docs/**、任意 *.md）不会触发 CI。
 name: ci
 
@@ -73,3 +74,43 @@ jobs:
           --skip zip_child_can_be_
       - name: cargo clippy (workspace, -D warnings)
         run: cargo clippy --workspace --all-targets -- -D warnings
+
+  windows-arm64:
+    name: windows-arm64
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-arm64
+      # app/build.rs 会把 App SDK 运行时包缓存在 %LOCALAPPDATA%\windows-reactor-setup；
+      # 版本变更时 key 随 app/build.rs 的哈希自动失效。
+      - name: cache Windows App SDK runtime packages
+        uses: actions/cache@v4
+        with:
+          path: '~\AppData\Local\windows-reactor-setup'
+          key: windows-reactor-setup-${{ runner.os }}-${{ hashFiles('app/build.rs') }}
+      - name: cargo check (workspace, all targets, aarch64)
+        run: cargo check --workspace --all-targets --target aarch64-pc-windows-msvc
+      - name: cargo build (cabin, debug, aarch64)
+        run: cargo build -p cabin --target aarch64-pc-windows-msvc
+      - name: package smoke (aarch64)
+        shell: pwsh
+        run: |
+          ./tools/portable/package-exe.ps1 -Architecture arm64 -Configuration Debug -SkipBuild -NoZip
+          ./tools/msix/package.ps1 -Architecture arm64 -Configuration Debug -SkipBuild
+          $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' |
+            Select-Object -First 1).Matches[0].Groups[1].Value
+          if (-not (Test-Path "dist/Cabin-$version-win-arm64/README.txt")) {
+            throw 'ARM64 portable directory was not generated'
+          }
+          if (-not (Test-Path "target/msix/Cabin-$version-arm64.msix")) {
+            throw 'ARM64 MSIX was not generated'
+          }
+          if (-not (Select-String -Path 'target/msix/Cabin/AppxManifest.xml' -Pattern 'ProcessorArchitecture="arm64"' -Quiet)) {
+            throw 'MSIX manifest ProcessorArchitecture is not arm64'
+          }
