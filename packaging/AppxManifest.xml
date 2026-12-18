@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Cabin 的 MSIX 清单。
+
+    - 打包脚本（tools/msix/package.ps1）会把 Identity/@Version 的 __VERSION__ 换成
+      workspace 版本号 + ".0"（MSIX 要求四段）。
+    - Publisher 必须与签名证书的 Subject 完全一致，默认用的开发证书是 CN=Cabin。
+     换成正式证书时，这两处要一起改。
+    - 应用是 self-contained 的 Win32 程序，走 Windows.FullTrustApplication，
+      不需要 Framework 依赖；运行时 DLL 由打包脚本从 target/<config> 一起拷进来。
+-->
+<Package
+    xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+    xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+    xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+    IgnorableNamespaces="uap rescap">
+
+  <Identity
+      Name="Cabin.FileManager"
+      Publisher="CN=Cabin"
+      Version="__VERSION__"
+      ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>Cabin</DisplayName>
+    <PublisherDisplayName>Cabin</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="zh-CN" />
+    <Resource Language="en-US" />
+  </Resources>
+
+  <Applications>
+    <Application Id="Cabin" Executable="cabin.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+          DisplayName="Cabin"
+          Description="与 Windows 原生资源管理器对齐的文件管理器"
+          BackgroundColor="transparent"
+          Square150x150Logo="Assets\Square150x150Logo.png"
+          Square44x44Logo="Assets\Square44x44Logo.png">
+        <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" />
+        <uap:SplashScreen Image="Assets\SplashScreen.png" BackgroundColor="#F3F3F3" />
+      </uap:VisualElements>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>

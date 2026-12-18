@@ -1,0 +1,149 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/core",
+    "crates/shell-win",
+    "crates/fs-win",
+    "crates/thumbs",
+    "crates/search",
+    "crates/dedupe",
+    "crates/ui-kit",
+    "crates/ui",
+    "app",
+]
+# vendor/windows-reactor 是 path 依赖，Cargo 会默认把它拉成 workspace 成员；
+# 但 crates.io 上的包 `exclude = ["src/tests"]`，源码里仍留有 `#[path = "../tests/..."]
+# mod tests;`，于是 `cargo test --workspace` 会去编译它、然后找不到文件而失败。
+# 我们不维护这个副本的私有测试，直接把它排除出成员列表（仍是可用的 path 依赖）。
+exclude = ["vendor/windows-reactor"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+publish = false
+license = "MIT"
+
+[workspace.dependencies]
+# 内部 crate（版本统一由 workspace 管）
+cabin-core = { path = "crates/core" }
+cabin-shell-win = { path = "crates/shell-win" }
+cabin-thumbs = { path = "crates/thumbs" }
+cabin-fs-win = { path = "crates/fs-win" }
+cabin-search = { path = "crates/search" }
+cabin-dedupe = { path = "crates/dedupe" }
+cabin-ui-kit = { path = "crates/ui-kit" }
+cabin-ui = { path = "crates/ui" }
+
+# UI：WinUI 3 声明式层。**必须走仓库内的补丁副本，不能用 crates.io 版本。**
+#
+# 两个原因：
+# 1. 上游 0.100 / 0.108 都对 `api-ms-win-appmodel-runtime-l1-1-5!AddPackageDependency`
+#    做静态导入，而 Windows 10 19045 的这个 API set 里没有该导出（Win11 才有），
+#    exe 在加载阶段就 STATUS_ENTRYPOINT_NOT_FOUND (0xC0000139)，`main` 都进不去。
+#    vendor/ 下把这两处改成 GetProcAddress 运行时解析（搜 `[cabin patch]`）。
+#    另有两处我们自己补的能力（都在 `ElementRef<TextBox>` 上）：`request_select_all()`
+#    （进编辑态整段选中）与 `request_remove_delete_button()`（摘掉模板自带的「清空 ✕」）。
+#    上游没有这些动作，行内重命名靠它们对齐原生。
+#    其余占位补齐（标签图标 / 中键关闭标签 / 原生拖放源 / `IAppWindow::SetPresenterByKind`
+#    的全屏切换）也要一起保留，详见 vendor/README.md。
+# 2. 0.108 在 crates.io 上叫 `windows-reactor-pre`，与包名不一致，直接写路径最省事。
+#
+# 选 0.108 而不是 0.100：0.100 的 Grid 行分配、ScrollViewer 视口、keyed children
+# 均不可用，且没有键盘事件与 font_family。
+windows-reactor = { path = "vendor/windows-reactor" }
+windows-reactor-setup = "=0.100.0"
+
+# Windows 原始绑定：Shell / DWM / Ole / 目录监听
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    # `System.Recycle.DeletedFrom` 要用属性系统的"按规范名取 PROPERTYKEY"
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_HiDpi",
+    # 标题栏激活恢复：`GetActiveWindow` / `SetActiveWindow` 被 windows-rs 归到这一组
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_Storage_FileSystem",
+    # 锁屏背景：WinRT 的 StorageFile 与 LockScreen.SetImageFileAsync（不是新依赖，只是打开既有 crate 的特性）
+    "Foundation",
+    "Storage",
+    "Storage_Streams",
+    "System",
+    "System_UserProfile",
+    # PKEY_* 常量在 windows-rs 里被归到 EnhancedStorage feature（SDK 元数据分组），
+    # 属性对话框要用；不是新依赖。
+    "Win32_Storage_EnhancedStorage",
+    "Win32_System_Threading",
+    "Win32_System_SystemInformation",
+    # 系统强调色（「文件」页签底色）：HKCU\Software\Microsoft\Windows\DWM
+    "Win32_System_Registry",
+    "Win32_Graphics_Dwm",
+    "Win32_System_LibraryLoader",
+    "Win32_Globalization",
+    # `FileTimeToSystemTime` / `FileTimeToLocalFileTime`：修改日期要按本地时间显示
+    "Win32_System_Time",
+    # 图标（IShellItemImageFactory → HBITMAP → DIB）与文件操作、剪贴板
+    "Win32_Graphics_Gdi",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    # CF_HDROP 常量在 Ole 模块（剪贴板格式属于 OLE 的公共定义）
+    "Win32_System_Ole",
+    # 拖放源：`IDropSource_Impl` 与 `MODIFIERKEYS_FLAGS` 都被这个 feature 门控
+    "Win32_System_SystemServices",
+    # 目录监听：`OVERLAPPED` / `GetOverlappedResult` / `CancelIoEx` 都在 IO 模块
+    "Win32_System_IO",
+    # USN / MFT：`FSCTL_ENUM_USN_DATA` / `MFT_ENUM_DATA_V0` 被归到 Ioctl
+    "Win32_System_Ioctl",
+    # `CreateFileW` 的签名带 SECURITY_ATTRIBUTES，windows-rs 把整个函数挂在 Security 下
+    "Win32_Security",
+    # 原生拖放源：`DragStartingEventArgs.Data` 是 `Windows.ApplicationModel.DataTransfer.DataPackage`
+    "ApplicationModel_DataTransfer",
+    # 拖出到资源管理器要往 DataPackage 里放真正的文件项（StorageFile / StorageFolder）。
+    # 这两个类在 windows-rs 的元数据里分别挂在 `Storage_Streams` / `Storage_Search` 下。
+    "Storage",
+    "Storage_Streams",
+    "Storage_Search",
+    "Foundation",
+    # 系统「文本大小」缩放：XAML TextBlock 会自动套用，自绘菜单量宽度时要对齐
+    "UI_ViewManagement",
+    # 使用系统自带的 PDF 栅格化器，让预览窗格在没有相应 Shell 处理程序时仍可翻页。
+    "Data_Pdf",
+    # 拖放数据在一次性 MTA 线程上组装（`IAsyncOperation::join` 不能阻塞在 UI 套间上）
+    "Win32_System_WinRT",
+    # 映射网络驱动器：`WNetAddConnection2W` / `WNetCancelConnection2W`
+    "Win32_NetworkManagement_WNet",
+] }
+
+# `#[implement(IDropSource)]` 展开后直接引用 `windows_core`，需要作为直接依赖声明；
+# 版本与 `windows` 内部使用的同一个，不额外增加编译单元。
+windows-core = "0.62"
+# 与 `windows` 0.62 内部依赖同一个版本：拖放要把 `Vec<IStorageItem>` 包成 `IIterable`
+# 才交给 `DataPackage::SetStorageItems`。同族 crate，不增加编译单元。
+windows-collections = "0.3"
+
+# 基础设施
+crossbeam-channel = "0.5"
+tracing = "0.1"
+mimalloc = "0.1"
+
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "warn"
+
+# 依赖体积与编译时间：dev 期不优化依赖，但保证 debug 断言开着
+[profile.dev.package."*"]
+opt-level = 1
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "abort"

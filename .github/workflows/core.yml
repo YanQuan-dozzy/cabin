@@ -1,0 +1,75 @@
+# CI：纯逻辑 crate 在 Linux 上测试更快；Windows 专属 crate 在 windows-latest 上测试。
+# 只修改文档（docs/**、任意 *.md）不会触发 CI。
+name: ci
+
+on:
+  push:
+    branches: ["main", "feat/**"]
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+  pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+
+# 同一分支连续 push 时取消上一次仍在运行的任务。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo test (pure logic crates)
+        run: cargo test -p cabin-core -p cabin-search -p cabin-thumbs -p cabin-dedupe
+      - name: cargo clippy (pure logic crates, -D warnings)
+        run: cargo clippy -p cabin-core -p cabin-search -p cabin-thumbs -p cabin-dedupe --all-targets -- -D warnings
+
+  windows:
+    name: windows
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows
+      # app/build.rs 会把 App SDK 运行时包缓存在 %LOCALAPPDATA%\windows-reactor-setup；
+      # 版本变更时 key 随 app/build.rs 的哈希自动失效。
+      - name: cache Windows App SDK runtime packages
+        uses: actions/cache@v4
+        with:
+          path: '~\AppData\Local\windows-reactor-setup'
+          key: windows-reactor-setup-${{ runner.os }}-${{ hashFiles('app/build.rs') }}
+      - name: cargo test (workspace, except shell-win)
+        run: cargo test --workspace --exclude cabin-shell-win
+      - name: cargo test (shell-win, single thread)
+        # 整套并行测试在部分 Win10 机器上会以 0xC0000005 退出，因此串行执行；
+        # 下列用例依赖交互式会话、英文以外的区域设置或系统处理程序，在 runner 上跳过。
+        run: >-
+          cargo test -p cabin-shell-win --
+          --test-threads=1
+          --skip menu_snapshot_extracts_item_bitmaps
+          --skip unc_server_root_is_browsable_through_shell
+          --skip windows_shell_binds_and_enumerates_an_empty_content_query
+          --skip shell_change_notification_reaches_the_callback
+          --skip registered_zip_is_browsable_as_a_shell_folder_without_launching_an_app
+          --skip shell_zip_clipboard_preserves_namespace_identity_and_copies_to_disk
+          --skip hosted_zip_view_builds_menu_for_both_selected_children_without_invoking
+          --skip extracts_top_level_items_into_a_new_folder
+          --skip an_existing_folder_with_the_same_name_is_never_reused
+          --skip a_cancelled_extract_leaves_no_new_folder_behind
+          --skip registered_advanced_security_provider_is_available_for_a_file_and_folder
+          --skip registered_slideshow_provider_offers_command_for_two_jpegs
+          --skip zip_child_can_be_
+      - name: cargo clippy (workspace, -D warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings

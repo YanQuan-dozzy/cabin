@@ -1,0 +1,17 @@
+[package]
+name = "cabin-thumbs"
+description = "图标与缩略图缓存：按 (类型, 扩展名, 像素) 去重的 LRU + 自写 PNG 编码"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+cabin-core = { workspace = true }
+
+# 刻意没有 `image` crate：这里只需要"把 BGRA 包成 PNG"，zlib 的存储块（不压缩）
+# 加手写 CRC32/adler32 就够，省掉一个 30+ 依赖的编译单元。

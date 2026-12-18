@@ -1,0 +1,6 @@
+[toolchain]
+# MSRV 来自 windows-reactor 0.100（rust-version = 1.95）
+channel = "stable"
+components = ["rustfmt", "clippy"]
+# 不在这里列 targets：会让 Linux CI 的 rustup 也额外安装 Windows std。需要交叉检查时
+# 在对应机器上 `rustup target add x86_64-pc-windows-msvc`。

@@ -1,0 +1,28 @@
+[package]
+name = "cabin-ui"
+description = "WinUI 3 视图（Reactor 组件）。业务代码零颜色、零尺寸字面量。"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows.workspace = true
+windows-reactor.workspace = true
+tracing.workspace = true
+
+[dependencies]
+cabin-core.workspace = true
+cabin-ui-kit.workspace = true
+cabin-fs-win.workspace = true
+cabin-shell-win.workspace = true
+cabin-thumbs.workspace = true
+cabin-search.workspace = true
+cabin-dedupe.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-reactor = { workspace = true, features = ["test"] }

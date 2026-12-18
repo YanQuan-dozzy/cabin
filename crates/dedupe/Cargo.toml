@@ -1,0 +1,17 @@
+[package]
+name = "cabin-dedupe"
+description = "重复文件检测：按大小分组 → 头尾块快速哈希 → 全文件哈希；纯逻辑，可单测"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+# 只用标准库：哈希（aHash 风格）、目录遍历、跳过规则都自己写。
+# 思路参考 czkawka 的分阶段筛选，但不移植它的源码（AGPL），也不引第三方哈希 / 遍历 crate。
+# 理由：能用标准库解决的先不引依赖。
+[dependencies]
+cabin-core.workspace = true

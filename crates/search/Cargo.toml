@@ -1,0 +1,16 @@
+[package]
+name = "cabin-search"
+description = "M3：查询语义 + 目录树遍历（USN 索引的前置）；纯逻辑，可单测"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+# 只用标准库：模糊匹配自己写（`*` / `?` 的匹配规则很短），不引 nucleo / jwalk。
+# 理由：能用标准库解决的先不引依赖。
+[dependencies]
+cabin-core.workspace = true

@@ -1,0 +1,13 @@
+[package]
+name = "cabin-core"
+description = "Cabin 的平台无关核心：位置标识、目录项模型、端口 trait、标签/选择/排序/命令"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]

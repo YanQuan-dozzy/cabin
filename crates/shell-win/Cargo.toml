@@ -1,0 +1,24 @@
+[package]
+name = "cabin-shell-win"
+description = "唯一 STA Shell 线程 + ShellPort 的 COM 实现"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = ["Win32_System_Search", "Win32_UI_Controls"] }
+windows-core.workspace = true
+windows-collections.workspace = true
+tracing.workspace = true
+
+[dependencies]
+cabin-core.workspace = true
+# 解压 / 展平 / 目录快照等纯路径逻辑复用 fs-win（`is_remote_root`、`decode_with_codepage`、
+# `volume_root` 等）；不引新的平台层，也不让 shell-win 自己抄一份盘符判定。
+cabin-fs-win.workspace = true
+crossbeam-channel.workspace = true

@@ -1,0 +1,22 @@
+[package]
+name = "cabin-fs-win"
+description = "本地文件系统的快路径：目录枚举、自然排序、ReadDirectoryChangesW"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = ["Win32_Storage_CloudFilters"] }
+
+[dependencies]
+cabin-core.workspace = true
+# 查重的文件探测（`dedupe_probe`）：把 Windows 的文件索引补进 `cabin-dedupe` 的 StdProbe。
+cabin-dedupe.workspace = true
+# 索引与查询语义分家：`IndexHost` 在后台线程持有索引，命中打分仍由 `cabin-search`
+# 的 `Query` 决定；这里只实现 `IndexedVolume`（把行还原成 `Entry`）。
+cabin-search.workspace = true

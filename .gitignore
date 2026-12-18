@@ -1,0 +1,14 @@
+# Rust
+/tools/*/target/
+target/
+**/*.rs.bk
+*.pdb
+
+# 打包产物（tools/portable/package-exe.ps1 生成）
+/dist/
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

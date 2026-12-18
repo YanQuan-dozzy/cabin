@@ -1,0 +1,19 @@
+[package]
+name = "cabin-ui-kit"
+description = "主题 profile、token、双图标码位表 —— 业务代码唯一的尺度来源"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+# 只面向 Windows（不追求跨平台），所以不加 cfg 门控：
+# 这些 crate 在非 Windows 目标上本来就编不过，隐藏它没有意义。
+[dependencies]
+cabin-core.workspace = true
+# 按导航栏实际可用宽度和字体测量换行数。
+windows = { workspace = true, features = ["Win32_Graphics_DirectWrite"] }
+windows-reactor.workspace = true
