@@ -210,7 +210,7 @@ pub enum Msg {
         entries: Vec<Entry>,
         /// 按扩展名共享的图标。
         icons: HashMap<IconKey, CachedIcon>,
-        /// 带系统角标的图标，按项存（角标是每一项的事实）。
+        /// 按项存的图标：带系统角标的文件，以及图标随目录变化的文件夹。
         overlaid: HashMap<EntryId, CachedIcon>,
         finished: Option<PortResult<()>>,
     },

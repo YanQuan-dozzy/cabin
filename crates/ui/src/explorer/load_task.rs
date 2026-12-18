@@ -197,18 +197,29 @@ fn archive_container_parent(address: &str) -> Option<EntryId> {
     None
 }
 
-/// 普通类型优先，避免满目录的快捷方式把文件夹和普通文件的图标挤出预算。
+/// 普通类型优先，避免满目录的快捷方式把普通文件的图标挤出预算。
+///
+/// 文件夹图标按项收集：`IconKey::folder()` 只说明「这是文件夹」，同一目录里不同文件夹
+/// 可以有自定义图标或不同的 WSL / OneDrive 角标。按语义键去重会让整目录共用第一个
+/// 文件夹的图，所以逐个请求，并用独立的 `FOLDER_ICON_BUDGET`，不占普通类型的名额。
 pub(super) fn collect_icon_requests<'a>(
     entries: impl Iterator<Item = &'a Entry>,
 ) -> Vec<(IconKey, EntryId)> {
     let mut seen = HashSet::new();
     let mut requests = Vec::new();
     let mut links = Vec::new();
+    let mut folders = Vec::new();
     for entry in entries {
-        if requests.len() >= ICON_BUDGET {
-            break;
-        }
         let key = &entry.icon_key;
+        if key.kind == cabin_core::IconKind::Folder {
+            if folders.len() < FOLDER_ICON_BUDGET {
+                folders.push((key.clone(), entry.id.clone()));
+            }
+            continue;
+        }
+        if requests.len() >= ICON_BUDGET {
+            continue;
+        }
         if let Some(fallback) = key.shortcut_fallback() {
             if links.len() < ICON_BUDGET {
                 links.push((key.clone(), entry.id.clone()));
@@ -222,6 +233,7 @@ pub(super) fn collect_icon_requests<'a>(
         }
     }
     requests.extend(links.into_iter().take(ICON_BUDGET - requests.len()));
+    requests.extend(folders);
     requests
 }
 
@@ -243,15 +255,8 @@ impl IconTask {
                 break;
             }
             match self.lookup_or_load(&id, key.clone()) {
-                Some(loaded) => {
-                    if let Some((key, icon)) = loaded.shared {
-                        icons.insert_shared(key, icon);
-                    }
-                    if let Some(icon) = loaded.overlaid {
-                        icons.insert_overlaid(id, icon);
-                    }
-                }
-                // 单个图标失败（Shell 扩展坏了、权限不足）只影响这一种类型。
+                Some(loaded) => store_loaded_icon(&mut icons, id, &key, loaded),
+                // 单个图标失败（Shell 扩展坏了、权限不足）只影响这一项或这一种类型。
                 None => tracing::debug!(?key, "取图标失败，先用占位"),
             }
         }
@@ -259,8 +264,18 @@ impl IconTask {
     }
 
     pub(super) fn lookup_or_load(&self, id: &EntryId, key: IconKey) -> Option<LoadedIcon> {
-        let generic_shortcut = key.kind == cabin_core::IconKind::Shortcut && key.shortcut.is_none();
         let px = self.icon_px;
+        if key.kind == cabin_core::IconKind::Folder {
+            // 文件夹图标逐项问 Shell：一次 `icon_with_overlay` 同时拿普通图与合成角标图，
+            // 既不查也不写按类型共享的全局缓存。自定义图标与 WSL / OneDrive 角标只属于
+            // 这一个目录，不能让同目录其它文件夹复用。
+            let icon = self.shell.icon_with_overlay(id, px).ok()?;
+            return Some(LoadedIcon {
+                shared: None,
+                overlaid: Some(CachedIcon::new(icon.badged.unwrap_or(icon.bitmap))),
+            });
+        }
+        let generic_shortcut = key.kind == cabin_core::IconKind::Shortcut && key.shortcut.is_none();
         // 角标要在查缓存之前知道：带角标与不带角标是两张图，同一个键会把其中一张
         // 发给整类文件。这一步只读角标号，不取图。
         let overlay = self.shell.icon_overlay(id).ok().flatten();
@@ -287,9 +302,29 @@ impl IconTask {
     }
 }
 
-/// 一次取图的两层结果。
+/// 把一次取图结果放进当前屏幕的图标快照。
 ///
-/// `shared`（键 + 图）进「按扩展名共享」的那一层；`overlaid` 只属于这一项。
+/// 文件夹按项存：共享层的键只有 `IconKey::folder()`，混进去会让整目录的文件夹都显示
+/// 第一个文件夹的图（自定义图标或角标会污染其它文件夹）。带角标的文件同样只属于该项。
+fn store_loaded_icon(icons: &mut LoadedIcons, id: EntryId, key: &IconKey, loaded: LoadedIcon) {
+    if key.kind == cabin_core::IconKind::Folder {
+        if let Some(icon) = loaded.overlaid.or_else(|| loaded.shared.map(|(_, icon)| icon)) {
+            icons.insert_overlaid(id, icon);
+        }
+        return;
+    }
+    if let Some((key, icon)) = loaded.shared {
+        icons.insert_shared(key, icon);
+    }
+    if let Some(icon) = loaded.overlaid {
+        icons.insert_overlaid(id, icon);
+    }
+}
+
+/// 一次取图的结果。
+///
+/// `shared`（键 + 图）进「按类型共享」层；`overlaid` 只属于这一项——带角标的文件，
+/// 以及图标随目录变化的文件夹（文件夹在 [`store_loaded_icon`] 里单独路由）。
 pub(super) struct LoadedIcon {
     pub(super) shared: Option<(IconKey, CachedIcon)>,
     pub(super) overlaid: Option<CachedIcon>,
@@ -305,13 +340,11 @@ impl IconTask {
     }
 }
 
-/// 按语义键取一张图标：普通类型走全局 LRU，文件夹不进共享缓存。
+/// 按语义键取一张按类型共享的图标：普通类型走全局 LRU。
 ///
-/// `IconKey::folder()` 只说明「这是文件夹」，并不保证所有位置的文件夹图标相同：
-/// WSL 发行版在 Shell 里带 WSL 角标，OneDrive 目录带同步状态角标。一旦把其中任意
-/// 一张写进全局缓存，之后所有普通磁盘的文件夹都会复用那张图。
-/// 同一目录的文件夹请求在 `collect_icon_requests` 里已按语义键去重成一次 Shell
-/// 往返，每个目录各取一次不会放大开销。
+/// 文件夹不走这里（见 [`IconTask::lookup_or_load`]）：`IconKey::folder()` 只说明
+/// 「这是文件夹」，并不保证所有位置的文件夹图标相同——自定义图标、WSL 发行版的
+/// WSL 角标、OneDrive 目录的同步状态角标都只属于那个目录。
 ///
 /// 带角标的图（`overlay` 非空）另开一个缓存桶：「同扩展名」不代表「同角标」，
 /// 混用会让一张联机文件的图发给整类本地文件。
@@ -323,16 +356,15 @@ fn resolve_icon(
     load_plain: impl FnOnce() -> Option<cabin_core::ports::IconBitmap>,
     load_badged: impl FnOnce() -> Option<cabin_core::ports::IconBitmap>,
 ) -> Option<LoadedIcon> {
-    let shared_cache = key.kind != cabin_core::IconKind::Folder;
     let badged_key = key.clone().with_overlay(overlay);
-    if shared_cache {
-        // 查缓存要短锁；Shell 调用可能几十毫秒，必须放在锁外，否则整条图标流水线串行。
+    // 查缓存要短锁；Shell 调用可能几十毫秒，必须放在锁外，否则整条图标流水线串行。
+    {
         let cache = icons.lock().unwrap_or_else(|poison| poison.into_inner());
         if let Some(badged) = cache.peek(&CacheKey::new(badged_key.clone(), px)) {
             // 同扩展名的兜底图可能已被驱逐，那这一屏就只给带角标的那张。
             let shared = cache
                 .peek(&CacheKey::new(key.clone(), px))
-                .map(|icon| (key, icon));
+                .map(|icon| (key.clone(), icon));
             return Some(LoadedIcon {
                 shared,
                 overlaid: overlay.is_some().then_some(badged),
@@ -340,15 +372,11 @@ fn resolve_icon(
         }
     }
     let bitmap = load_plain()?;
-    let shared = if shared_cache {
-        let cached = icons
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .insert(CacheKey::new(key.clone(), px), bitmap);
-        Some((key, cached))
-    } else {
-        Some((key, CachedIcon::new(bitmap)))
-    };
+    let cached = icons
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .insert(CacheKey::new(key.clone(), px), bitmap);
+    let shared = Some((key, cached));
     let badged = match overlay {
         Some(_) => load_badged().map(|bitmap| {
             icons
@@ -368,10 +396,64 @@ fn resolve_icon(
 mod tests {
     use super::*;
 
-    /// WSL 的发行版文件夹在 Shell 里带 WSL 角标。它若按 `IconKey::folder()` 进了全局
-    /// 缓存，之后再进普通磁盘目录，所有文件夹都会变成那张带角标的图。
+    /// 两个文件夹各有自己的图：文件夹结果必须按项存，不能落到只有 `IconKey::folder()`
+    /// 的共享层，否则整目录都会显示第一个文件夹的图（自定义图标会污染其它文件夹）。
     #[test]
-    fn folder_icons_are_never_shared_between_directories() {
+    fn folder_icons_are_stored_per_entry() {
+        let dir = Path::new(r"C:\icons");
+        let parent = Arc::new(EntryId::from(dir));
+        let folder = |name: &str| {
+            Entry::new(
+                EntryId::from(dir.join(name)),
+                name,
+                Arc::clone(&parent),
+                FileAttrs::DIRECTORY,
+            )
+        };
+        let custom = folder("custom");
+        let plain = folder("plain");
+        let make = |value: u8| {
+            CachedIcon::new(cabin_core::ports::IconBitmap {
+                width: 1,
+                height: 1,
+                pixels: vec![value, value, value, 255],
+            })
+        };
+        let mut icons = LoadedIcons::default();
+        store_loaded_icon(
+            &mut icons,
+            custom.id.clone(),
+            &custom.icon_key,
+            LoadedIcon {
+                shared: None,
+                overlaid: Some(make(1)),
+            },
+        );
+        assert_eq!(icons.len(), 1);
+        assert_eq!(icons.iter_shared().count(), 0, "文件夹不能进按类型共享层");
+        assert!(
+            icons.get(&plain).is_none(),
+            "还没取到图的文件夹不能借用同目录其它文件夹的图标"
+        );
+        store_loaded_icon(
+            &mut icons,
+            plain.id.clone(),
+            &plain.icon_key,
+            LoadedIcon {
+                shared: None,
+                overlaid: Some(make(2)),
+            },
+        );
+        assert_ne!(
+            icons.get(&custom).expect("自定义文件夹图标").png,
+            icons.get(&plain).expect("普通文件夹图标").png
+        );
+        assert_eq!(icons.len(), 2);
+    }
+
+    /// 普通文件仍按扩展名共享：同扩展名第二次直接命中全局缓存。
+    #[test]
+    fn file_icons_still_share_the_type_layer() {
         let cache = Mutex::new(IconCache::new(8));
         let calls = std::cell::Cell::new(0);
         let make = |value: u8| cabin_core::ports::IconBitmap {
@@ -379,36 +461,110 @@ mod tests {
             height: 1,
             pixels: vec![value, value, value, 255],
         };
-        let shared_of = |loaded: LoadedIcon| loaded.shared.map(|(_, icon)| icon).expect("共享图标");
-        let folder = |value: u8| {
-            shared_of(
-                resolve_icon(&cache, IconKey::folder(), 48, None, || {
-                    calls.set(calls.get() + 1);
-                    Some(make(value))
-                }, || None)
-                .expect("文件夹图标"),
-            )
-        };
-        let wsl = folder(1);
-        let local = folder(2);
-        assert_eq!(calls.get(), 2, "每个目录的文件夹都应重新问 Shell");
-        assert_ne!(wsl.png, local.png);
-        assert!(cache.lock().unwrap().is_empty(), "文件夹图标不能写进全局缓存");
-
         let file = |value: u8| {
-            shared_of(
-                resolve_icon(&cache, IconKey::file("report.txt"), 48, None, || {
+            resolve_icon(
+                &cache,
+                IconKey::file("report.txt"),
+                48,
+                None,
+                || {
                     calls.set(calls.get() + 1);
                     Some(make(value))
-                }, || None)
-                .expect("文件图标"),
+                },
+                || None,
             )
+            .and_then(|loaded| loaded.shared)
+            .map(|(_, icon)| icon)
+            .expect("文件图标")
         };
         let first = file(3);
         let second = file(4);
-        assert_eq!(calls.get(), 3, "同一扩展名仍按全局缓存复用");
+        assert_eq!(calls.get(), 1, "同一扩展名仍按全局缓存复用");
         assert_eq!(first.png, second.png);
         assert_eq!(cache.lock().unwrap().len(), 1);
+    }
+
+    /// 同一目录的两个文件夹必须各发一条请求；同扩展名的文件仍只请求一次。
+    #[test]
+    fn folders_are_requested_individually() {
+        let dir = Path::new(r"C:\icons");
+        let parent = Arc::new(EntryId::from(dir));
+        let folder = |name: &str| {
+            Entry::new(
+                EntryId::from(dir.join(name)),
+                name,
+                Arc::clone(&parent),
+                FileAttrs::DIRECTORY,
+            )
+        };
+        let file = |name: &str| {
+            Entry::new(
+                EntryId::from(dir.join(name)),
+                name,
+                Arc::clone(&parent),
+                FileAttrs::default(),
+            )
+        };
+        let entries = [
+            folder("custom"),
+            file("a.txt"),
+            folder("plain"),
+            file("b.TXT"),
+        ];
+        let requests = collect_icon_requests(entries.iter());
+        let folder_ids: Vec<_> = requests
+            .iter()
+            .filter(|(key, _)| key.kind == cabin_core::IconKind::Folder)
+            .map(|(_, id)| id.clone())
+            .collect();
+        assert_eq!(
+            folder_ids,
+            vec![entries[0].id.clone(), entries[2].id.clone()],
+            "文件夹不能按 IconKey::folder() 去重成一条"
+        );
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|(key, _)| key.kind == cabin_core::IconKind::File)
+                .count(),
+            1,
+            "同扩展名的文件仍共用一次请求"
+        );
+    }
+
+    /// 文件夹再多也不能把普通文件类型的请求挤出预算。
+    #[test]
+    fn many_folders_do_not_starve_file_types() {
+        let dir = Path::new(r"C:\icons");
+        let parent = Arc::new(EntryId::from(dir));
+        let mut entries: Vec<_> = (0..FOLDER_ICON_BUDGET + 5)
+            .map(|n| {
+                Entry::new(
+                    EntryId::from(dir.join(format!("d{n}"))),
+                    format!("d{n}"),
+                    Arc::clone(&parent),
+                    FileAttrs::DIRECTORY,
+                )
+            })
+            .collect();
+        entries.push(Entry::new(
+            EntryId::from(dir.join("report.txt")),
+            "report.txt",
+            Arc::clone(&parent),
+            FileAttrs::default(),
+        ));
+        let requests = collect_icon_requests(entries.iter());
+        let folders = requests
+            .iter()
+            .filter(|(key, _)| key.kind == cabin_core::IconKind::Folder)
+            .count();
+        assert_eq!(folders, FOLDER_ICON_BUDGET);
+        assert!(
+            requests
+                .iter()
+                .any(|(key, _)| *key == IconKey::file("report.txt")),
+            "文件类型请求不能被文件夹预算挤掉"
+        );
     }
 
     /// 角标是每项的事实：带云角标的 `report.txt` 不能把自己那张图发给同扩展名的本地文件。

@@ -46,6 +46,7 @@ This guide covers the main features, entry points, and limitations by topic. Ent
 - **Compact view**: enable View → Show → Compact view or the setting to tighten row heights and icon-grid padding only; text size and panes stay unchanged.
 - **Preview and details panes**: the right-side preview pane supports images, audio/video, and documents with registered preview handlers; PDFs page through the system renderer. The details pane shows a thumbnail and metadata, and edits Title, Tags, Authors, Comments, Subject, and Rating where Windows allows. The two panes are mutually exclusive and can be toggled from the command bar / Ribbon or Settings.
 - **Pane sizing**: drag the separator to resize; drag below the minimum and release to collapse, then click the edge arrow to restore.
+- **File and folder icons**: regular files resolve icons by extension and cache them across folders; folder icons are fetched from the Shell per folder, so custom icons (`desktop.ini`) and system overlays stay with that folder and never leak to siblings. At most 192 folder icons are fetched per load; beyond that, placeholders are shown.
 
 ## 5. File operations
 
@@ -117,7 +118,7 @@ Press `Ctrl+F`, `F3`, or `Ctrl+E` to focus the search box. Starting from a norma
 - Under Chinese or English UI, system-drawn menu items, system error text, and a few low-frequency messages still appear in the system language or Chinese.
 - Batch rename runs item by item and is slower than a single shell batch call for very large sets; case-only name conflicts, invalid characters, and paths over 260 characters are flagged in the preview and skipped.
 - Before whole-drive indexes are ready, and on non-NTFS volumes, mapped network drives, or volumes that cannot be incrementally updated, searches walk directories. Development folders are excluded from indexes by default.
-- To bound UI cost, result icons collect types only for the first 4096 hits.
+- To bound UI cost, result icons collect types only for the first 4096 hits, within a budget of 96 shared types plus 192 per-folder icons.
 - Network devices and categories depend on Windows network discovery; press `F5` to refresh. Remote printers and device web pages depend on system support.
 - Hiding third-party cloud sync folders depends on attributes Windows exposes; “Hide cloud storage locations” only hides entry points and does not touch the registry or uninstall OneDrive.
 - Account-backed sharing data for Recent / Favorites / Shared is not integrated and shows an empty state; the command bar Filter classifies by extension and does not read file contents.

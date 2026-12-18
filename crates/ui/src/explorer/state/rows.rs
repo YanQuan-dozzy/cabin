@@ -289,8 +289,10 @@ impl Row {
 /// 一屏可用的图标快照。
 ///
 /// 分两层存：没有系统角标的图标按 `IconKey`（类型 + 扩展名 + 像素）共享，一屏几十行
-/// 只对应几次 Shell 往返；带角标的图标是**每一项**的事实（OneDrive 联机状态、共享标记），
-/// 只能按 `EntryId` 存，否则一张带云角标的 `.docx` 会发给同目录另一个本地 `.docx`。
+/// 只对应几次 Shell 往返；`overlaid` 是**每一项**的事实——带角标的图标（OneDrive 联机
+/// 状态、共享标记），以及图标随目录变化的文件夹（自定义图标、WSL / OneDrive 角标）。
+/// 只能按 `EntryId` 存，否则一张带云角标的 `.docx` 会发给同目录另一个本地 `.docx`，
+/// 一个自定义了图标的文件夹也会让整个目录都变成那张图。
 #[derive(Clone, Debug, Default)]
 pub(in crate::explorer) struct LoadedIcons {
     shared: HashMap<IconKey, CachedIcon>,
@@ -298,7 +300,7 @@ pub(in crate::explorer) struct LoadedIcons {
 }
 
 impl LoadedIcons {
-    /// 行渲染取图：先看这一项自己有没有带角标的图，再退回按扩展名共享的那张。
+    /// 行渲染取图：先看这一项自己有没有按项存的图，再退回按扩展名共享的那张。
     pub(in crate::explorer) fn get(&self, entry: &Entry) -> Option<&CachedIcon> {
         self.overlaid
             .get(&entry.id)

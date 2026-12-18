@@ -18,8 +18,8 @@
 //!
 //! ## 图标是怎么来的
 //!
-//! 目录条目先显示，随后后台按 `IconKey` 去重取图。位图经 `cabin-thumbs` 编码成 PNG，
-//! 经 `Msg::IconsReloaded` 回到 UI 线程，行里直接使用 `Image::source_data`。
+//! 目录条目先显示，随后后台按 `IconKey` 去重取图（文件夹逐项取，不能共用一张图）。位图经
+//! `cabin-thumbs` 编码成 PNG，经 `Msg::IconsReloaded` 回到 UI 线程，行里直接使用 `Image::source_data`。
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -217,11 +217,18 @@ const SEARCH_DEBOUNCE_MS: u64 = 250;
 /// 搜索期间把增量结果推给列表的最小间隔（毫秒）。
 const SEARCH_PUBLISH_INTERVAL: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// 一次加载最多取多少种图标。
+/// 一次加载最多取多少种按类型共享的图标。
 ///
 /// 一屏 60 行左右，留一倍余量足够。为什么要设上限：Shell 扩展坏的机器上单个图标可能要
 /// 几百毫秒，几十个不同扩展名的目录会让首屏等到超时。超出的行先显示占位色块。
 const ICON_BUDGET: usize = 96;
+
+/// 一次加载最多逐项取多少个文件夹图标。
+///
+/// 文件夹图标不能按 `IconKey::folder()` 去重：自定义图标、WSL / OneDrive 角标都只属于
+/// 那一个目录。给到普通类型预算的两倍，覆盖常见的项目目录与系统目录；超出后不再请求
+/// Shell，避免几千个子目录的目录把图标加载拖到不可接受。
+const FOLDER_ICON_BUDGET: usize = 192;
 
 /// 搜索结果收集图标类型时最多查看多少条命中。
 ///
