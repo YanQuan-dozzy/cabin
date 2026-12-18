@@ -53,6 +53,8 @@ A dual-look file manager built for Windows 10 and Windows 11: native layout, nat
 
 **Requirements**: Windows 10 22H2 (build 19045) or Windows 11 x64; Rust stable 1.95+, the MSVC toolchain, and the Windows SDK.
 
+Prefer not to build from source? Download the prebuilt portable zip or the MSIX package from [Releases](https://github.com/YanQuan-dozzy/cabin/releases) (the MSIX is signed with a self-signed dev certificate; trust the bundled `.cer` before installing).
+
 ```powershell
 git clone https://github.com/YanQuan-dozzy/cabin.git
 cd cabin

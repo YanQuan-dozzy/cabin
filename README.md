@@ -53,6 +53,8 @@
 
 **环境要求**：Windows 10 22H2（build 19045）或 Windows 11 x64；Rust stable 1.95+、MSVC 工具链与 Windows SDK。
 
+不想自行构建的话，可从 [Releases](https://github.com/YanQuan-dozzy/cabin/releases) 下载预编译的便携版 zip 或 MSIX 安装包（MSIX 使用自签名开发证书，安装前需信任随附的 `.cer`）。
+
 ```powershell
 git clone https://github.com/YanQuan-dozzy/cabin.git
 cd cabin

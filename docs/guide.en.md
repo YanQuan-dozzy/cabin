@@ -109,6 +109,7 @@ Press `Ctrl+F`, `F3`, or `Ctrl+E` to focus the search box. Starting from a norma
 - **Persistence**: changes apply immediately and are written to `%LOCALAPPDATA%\Cabin\settings.txt`. Enable “Restore tabs at startup” and optionally re-run searches on restore and restore special locations (This PC / Gallery / Recycle Bin).
 - **Portable build**: `.\tools\portable\package-exe.ps1` produces `dist\Cabin-<version>-win-x64\` and a matching zip, ready to unzip and run.
 - **MSIX**: `.\tools\msix\package.ps1` (add `-Sign` to create or reuse a development certificate) produces `target\msix\Cabin-<version>-x64.msix`; requires `makeappx.exe` / `signtool.exe` from the Windows SDK.
+- **GitHub Releases**: `v0.1.0` ships `Cabin-0.1.0-win-x64.zip`, `Cabin-0.1.0-x64.msix`, and the dev signing certificate `Cabin-0.1.0-dev.cer`. Before installing the MSIX, trust the certificate in an elevated PowerShell (`Import-Certificate -FilePath .\Cabin-0.1.0-dev.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople`), then run `Add-AppxPackage -Path .\Cabin-0.1.0-x64.msix`.
 
 ## 9. Known limitations (summary)
 

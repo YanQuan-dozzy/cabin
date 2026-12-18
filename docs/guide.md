@@ -109,6 +109,7 @@
 - **设置持久化**：确认后立即生效并写入 `%LOCALAPPDATA%\Cabin\settings.txt`。可开启「启动时恢复标签」，以及「恢复标签时重新执行搜索」「恢复此电脑 / 图库 / 回收站」等特殊位置。
 - **便携版**：`.\tools\portable\package-exe.ps1` 生成 `dist\Cabin-<版本>-win-x64\` 与同名 zip，解压即用。
 - **MSIX**：`.\tools\msix\package.ps1`（加 `-Sign` 生成并复用开发证书）生成 `target\msix\Cabin-<版本>-x64.msix`；需要 Windows SDK 的 `makeappx.exe` / `signtool.exe`。
+- **GitHub Releases**：`v0.1.0` 同时提供 `Cabin-0.1.0-win-x64.zip`、`Cabin-0.1.0-x64.msix` 与开发签名证书 `Cabin-0.1.0-dev.cer`。安装 MSIX 前先在管理员 PowerShell 中执行 `Import-Certificate -FilePath .\Cabin-0.1.0-dev.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople`，再执行 `Add-AppxPackage -Path .\Cabin-0.1.0-x64.msix`。
 
 ## 9. 已知限制（摘要）
 

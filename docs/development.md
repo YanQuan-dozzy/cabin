@@ -96,3 +96,9 @@ cargo clippy --workspace --all-targets -- -D warnings
 - `vendor/windows-reactor/` 是上游 MIT OR Apache-2.0 的修改副本；升级版本时需保留 `[cabin patch]` 标记的补丁并复查导入表，细节见 `vendor/README.md`。
 - 从 ZSDesk 移植的 NTFS 索引底座与缩略图代码按 MIT 使用，声明见 `crates/fs-win/THIRD-PARTY-NOTICES.md` 与 `crates/shell-win/THIRD-PARTY-NOTICES.md`。
 - 完整清单见 `THIRD_PARTY_NOTICES.md`。
+
+## 7. 发布与分发
+
+- 发布由本仓库的 GitHub Releases 承载：标签使用 `v<版本>`，附件包含便携版 `Cabin-<版本>-win-x64.zip`（`tools/portable/package-exe.ps1` 产出）与 MSIX `Cabin-<版本>-x64.msix`（`tools/msix/package.ps1 -Sign` 产出；使用自签开发证书，安装前需信任对应证书，或在开发者模式下做松散注册）。
+- 版本号取自 workspace `Cargo.toml`，MSIX 清单版本会补第四段 `.0`。两个打包脚本都支持 `-Architecture x64|arm64`（默认 `x64`，产物名随之变为 `win-arm64` / `arm64`）；ARM64 目前只做交叉编译与打包冒烟，尚未在真机验收或发布。
+- 当前 `v0.1.0` 已附 `Cabin-0.1.0-win-x64.zip`、`Cabin-0.1.0-x64.msix` 与开发签名证书 `Cabin-0.1.0-dev.cer`。MSIX 安装前在管理员 PowerShell 信任证书（`Import-Certificate -FilePath .\Cabin-0.1.0-dev.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople`），再执行 `Add-AppxPackage -Path .\Cabin-0.1.0-x64.msix`。

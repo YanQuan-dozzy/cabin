@@ -96,3 +96,9 @@ Keep documentation concise and bilingual in sync:
 - `vendor/windows-reactor/` is a modified copy of upstream code under MIT OR Apache-2.0. When upgrading, keep the patches marked `[cabin patch]` and re-check the import table; see `vendor/README.md`.
 - NTFS index base and thumbnail code ported from ZSDesk are used under MIT; see `crates/fs-win/THIRD-PARTY-NOTICES.md` and `crates/shell-win/THIRD-PARTY-NOTICES.md`.
 - See `THIRD_PARTY_NOTICES.md` for the full list.
+
+## 7. Releases and distribution
+
+- Releases are published on this repository's GitHub Releases page: tags use `v<version>`, and assets include the portable `Cabin-<version>-win-x64.zip` (from `tools/portable/package-exe.ps1`) and the MSIX `Cabin-<version>-x64.msix` (from `tools/msix/package.ps1 -Sign`; dev self-signed, so trust the certificate or use loose registration in developer mode before installing).
+- The version number comes from the workspace `Cargo.toml`; the MSIX manifest appends the fourth `.0` segment. Both packaging scripts accept `-Architecture x64|arm64` (default `x64`, which also changes artifact names to `win-arm64` / `arm64`); ARM64 is currently limited to cross-compilation and packaging smoke tests — not yet verified on real hardware or released.
+- `v0.1.0` ships `Cabin-0.1.0-win-x64.zip`, `Cabin-0.1.0-x64.msix`, and the dev signing certificate `Cabin-0.1.0-dev.cer`. Before installing the MSIX, trust the certificate in an elevated PowerShell (`Import-Certificate -FilePath .\Cabin-0.1.0-dev.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople`) and then run `Add-AppxPackage -Path .\Cabin-0.1.0-x64.msix`.
