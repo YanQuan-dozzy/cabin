@@ -22,6 +22,8 @@ pub enum Toggle {
     NavExpand,
     /// 隐藏云存储位置（OneDrive / 第三方云盘）的入口。
     HideCloud,
+    /// 在资源管理器右键菜单里加入 / 移除 Cabin（写当前用户注册表）。
+    ExplorerMenu,
     MenuText,
     MenuSendTo,
     MenuShortcut,
@@ -53,6 +55,7 @@ impl Settings {
             Toggle::NavLibraries => self.nav_libraries,
             Toggle::NavExpand => self.nav_expand,
             Toggle::HideCloud => self.hide_cloud_locations,
+            Toggle::ExplorerMenu => self.explorer_context_menu,
             Toggle::MenuText => self.menu_text,
             Toggle::MenuSendTo => self.menu_send_to,
             Toggle::MenuShortcut => self.menu_shortcut,
@@ -82,6 +85,7 @@ impl Settings {
             Toggle::NavLibraries => self.nav_libraries = value,
             Toggle::NavExpand => self.nav_expand = value,
             Toggle::HideCloud => self.hide_cloud_locations = value,
+            Toggle::ExplorerMenu => self.explorer_context_menu = value,
             Toggle::MenuText => self.menu_text = value,
             Toggle::MenuSendTo => self.menu_send_to = value,
             Toggle::MenuShortcut => self.menu_shortcut = value,

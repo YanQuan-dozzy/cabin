@@ -48,6 +48,7 @@ mod customize;
 mod details_metadata;
 mod desktop;
 mod device;
+mod explorer_menu;
 mod extract;
 mod personalize;
 mod shellnotify;
@@ -130,6 +131,9 @@ pub use archive::{
 };
 pub use extract::{extract_archive_to_new_folder, extract_archives_to_new_folders};
 pub use clipboard::ClipboardSnapshot;
+pub use explorer_menu::{
+    ExplorerMenuState, explorer_menu_state, install_explorer_menu, uninstall_explorer_menu,
+};
 pub use shortcut::ShortcutReport;
 pub use caption::enable_client_hit_area;
 pub use clipwatch::ClipboardWatcher;

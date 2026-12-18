@@ -39,6 +39,10 @@ impl Settings {
             "hide_cloud={}\n",
             bool_key(self.hide_cloud_locations)
         ));
+        text.push_str(&format!(
+            "explorer_context_menu={}\n",
+            bool_key(self.explorer_context_menu)
+        ));
         text.push_str(&format!("menu_text={}\n", bool_key(self.menu_text)));
         text.push_str(&format!("menu_send_to={}\n", bool_key(self.menu_send_to)));
         text.push_str(&format!("menu_shortcut={}\n", bool_key(self.menu_shortcut)));
@@ -265,6 +269,10 @@ impl Settings {
                 "hide_cloud" => {
                     settings.hide_cloud_locations =
                         parse_bool(value).unwrap_or(settings.hide_cloud_locations);
+                }
+                "explorer_context_menu" => {
+                    settings.explorer_context_menu =
+                        parse_bool(value).unwrap_or(settings.explorer_context_menu);
                 }
                 "menu_text" => settings.menu_text = parse_bool(value).unwrap_or(settings.menu_text),
                 "menu_send_to" => settings.menu_send_to = parse_bool(value).unwrap_or(settings.menu_send_to),

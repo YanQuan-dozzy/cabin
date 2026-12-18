@@ -46,7 +46,7 @@ A dual-look file manager built for Windows 10 and Windows 11: native layout, nat
 | **File operations** | Copy, move, Recycle Bin, undo/redo; serialized operation queue with progress card; batch rename (literal + regex); ZIP / 7z / TAR compression and extraction; drag and drop, right-button drag, drag out |
 | **Search** | Recursive current-folder search and whole-drive search; `ext:` / `size:` / `date:` / `empty:` / `regex:` query syntax; built-in Thompson NFA regex engine; content search with local-scan fallback; NTFS volume indexes |
 | **Toolset** | Duplicate finder, file hashes (CRC32 / MD5 / SHA-1 / SHA-256 / SHA-384 / SHA-512), NTFS data streams, activity timeline, named workspaces |
-| **Shell integration** | Customizable context menus (Windows 11 custom-drawn / classic Windows 10), Open with app list, taskbar jump list, default terminal, sharing, Pin to Start |
+| **Shell integration** | Customizable context menus (Windows 11 custom-drawn / classic Windows 10), Explorer context menu entries (per-user registry static verbs; install / update / remove), Open with app list, taskbar jump list, default terminal, sharing, Pin to Start |
 | **Appearance & language** | Light / dark / high contrast, follows system theme and accent color; Chinese / English; four text scales (90%–130%); no Mica request on Windows 10 |
 
 ## Quick start
@@ -139,6 +139,7 @@ CI (`.github/workflows/core.yml`) runs the four pure-logic crates on Linux and t
 
 - Windows x64 only; UI languages are Chinese and English, while menus and error text drawn by Windows follow the Windows language.
 - Mica is not enabled on Windows 10; forcing the Windows 11 look there uses Segoe UI and a solid window background.
+- Explorer context menu entries are static verbs written under the current user's `HKCU\Software\Classes` only: Windows 11's compact menu keeps them under "Show more options". Showing them directly in the main menu requires an `IExplorerCommand` extension and MSIX registration, which is not provided.
 - Whole-drive name indexes are built in the background: the first search walks directories, and development folders such as `node_modules` and `target` are excluded from indexes.
 - Content search prefers the Windows Search index; the local fallback scan runs under file-count, byte, and time budgets.
 - Sharing, media, archives, and system menus depend on the local Windows version, installed components, and shell extensions.

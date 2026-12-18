@@ -294,6 +294,26 @@ pub(crate) const ENGLISH: &[(&str, &str)] = &[
     ("界面立即重建；系统标题栏与 Shell 图标下次启动一致。",
      "The UI is rebuilt immediately; the system title bar and Shell icons fully match on the next start."),
     ("隐藏云存储位置", "Hide cloud storage locations"),
+    ("资源管理器", "Explorer"),
+    // —— 资源管理器右键菜单 ——
+    ("加入右键菜单", "Add to context menu"),
+    (
+        "在资源管理器的文件夹、驱动器与文件右键菜单里加入 Cabin；只写当前用户注册表项，随时可在这里关闭。",
+        "Adds Cabin to the Explorer context menu for folders, drives, and files. Writes per-user registry entries only; turn it off here at any time.",
+    ),
+    (
+        "Win11 的新版精简菜单会把静态项收进「显示更多选项」；「恢复默认值」会连同已注册的项一起移除。",
+        "The Windows 11 compact menu keeps static verbs under \"Show more options\"; \"Restore defaults\" also removes the registered entries.",
+    ),
+    ("用 Cabin 打开", "Open with Cabin"),
+    ("在 Cabin 中打开", "Open in Cabin"),
+    ("在 Cabin 中显示", "Show in Cabin"),
+    ("已加入资源管理器右键菜单", "Added Cabin to the Explorer context menu"),
+    ("已从资源管理器右键菜单移除", "Removed Cabin from the Explorer context menu"),
+    (
+        "资源管理器右键菜单更新失败：{error}",
+        "Could not update the Explorer context menu: {error}",
+    ),
     ("隐藏导航窗格、此电脑和快速访问里的云盘入口；地址栏仍可打开。",
      "Hides cloud drives in the navigation pane, This PC and Quick access; the address bar still opens them."),
     ("键盘快捷方式", "Keyboard shortcuts"),

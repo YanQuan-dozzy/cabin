@@ -271,6 +271,14 @@ pub(in crate::explorer) fn settings_view(
                 .padding(Thickness::new(tokens.icon_gap, 0.0, tokens.icon_gap, 0.0))
                 .content(index_status)
                 .into(),
+            settings_section("资源管理器", tokens),
+            toggle_row(
+                "加入右键菜单",
+                Some("在资源管理器的文件夹、驱动器与文件右键菜单里加入 Cabin；只写当前用户注册表项，随时可在这里关闭。"),
+                Toggle::ExplorerMenu,
+                draft.explorer_context_menu,
+            ),
+            note("Win11 的新版精简菜单会把静态项收进「显示更多选项」；「恢复默认值」会连同已注册的项一起移除。"),
             settings_section("行为", tokens),
             toggle_row(
                 "启动时恢复标签",

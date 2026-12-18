@@ -97,6 +97,11 @@ pub struct Settings {
     /// 默认关：与 Explorer 一致，装着 OneDrive 就显示 OneDrive。打开后只去掉导航窗格、
     /// 此电脑、快速访问与列卷菜单里的入口，不卸载、不阻止地址栏直接打开。
     pub hide_cloud_locations: bool,
+    /// 是否在资源管理器右键菜单里加入 Cabin（写入当前用户注册表项）。
+    ///
+    /// 设置文件里只记最近一次请求的状态，实际是否已注册以注册表为准：
+    /// 打开设置页时按真实状态回显，点「确定」才安装 / 移除（不改 HKLM，不需要管理员）。
+    pub explorer_context_menu: bool,
     /// 将顶部图标显示为文字行。
     pub menu_text: bool,
     /// 显示“发送到”。
@@ -191,6 +196,7 @@ impl Default for Settings {
             nav_libraries: false,
             nav_expand: true,
             hide_cloud_locations: false,
+            explorer_context_menu: false,
             menu_text: false,
             menu_send_to: true,
             menu_shortcut: false,
@@ -668,6 +674,25 @@ mod tests {
         assert!(toggled.compact);
         toggled.set_toggle(Toggle::Compact, false);
         assert!(!toggled.compact);
+    }
+
+    /// 资源管理器右键菜单开关：默认关，能落盘、读回、切换。
+    #[test]
+    fn explorer_context_menu_toggle_round_trips_through_the_settings_file() {
+        let settings = Settings {
+            explorer_context_menu: true,
+            ..Settings::default()
+        };
+        assert!(settings.toggle(Toggle::ExplorerMenu));
+        assert!(Settings::parse(&settings.serialize()).explorer_context_menu);
+        // 老文件没有这一行时保持默认（未安装），不会替用户写注册表。
+        assert!(!Settings::parse("# Cabin settings v2\nview=details\n").explorer_context_menu);
+
+        let mut toggled = Settings::default();
+        toggled.set_toggle(Toggle::ExplorerMenu, true);
+        assert!(toggled.explorer_context_menu);
+        toggled.set_toggle(Toggle::ExplorerMenu, false);
+        assert!(!toggled.explorer_context_menu);
     }
 
     /// 日期只显示年月日：默认关，能落盘、读回、切换。

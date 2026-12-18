@@ -168,10 +168,15 @@ impl ExplorerView {
         if menu_only {
             self.discover_shell_menu_items(context);
         }
+        let mut draft = self.core.settings.clone();
+        // 右键菜单是注册表状态：设置文件只记上次意图，外部移除或程序搬走后打开设置
+        // 要按真实状态回显，否则用户看到的开关与实际菜单不一致。
+        draft.explorer_context_menu = cabin_shell_win::explorer_menu_state()
+            != cabin_shell_win::ExplorerMenuState::Missing;
         self.dialog = Some(DialogState {
             kind: DialogKind::Settings {
                 menu_only,
-                draft: Box::new(self.core.settings.clone()),
+                draft: Box::new(draft),
                 clear_thumbnails: false,
             },
             draft: String::new(),
@@ -296,6 +301,8 @@ impl ExplorerView {
         // 语言与字号都通过「设置 → 确定」生效。语言先落全局：同一个 update 里后面
         // 重建的视图（以及下一次 render）就会用新语言取文案。
         cabin_core::i18n::set_lang(super::super::resolve_ui_language(&self.core.settings));
+        // 右键菜单项要在语言切换之后写，菜单文案才会跟当前界面语言一致。
+        let menu_notice = self.sync_explorer_menu(&previous);
         crate::format::set_date_only(self.core.settings.date_only);
         if self.core.settings == Settings::default() {
             self.general_columns = ColumnSet::standard();
@@ -359,11 +366,58 @@ impl ExplorerView {
         if previous.language != self.core.settings.language {
             self.refresh_builtin_tab_titles();
         }
-        // 保存成功后恢复项目统计，切换外观也不让提示一直占着状态栏。
-        self.notice = None;
+        // 保存成功后恢复项目统计，切换外观也不让提示一直占着状态栏；
+        // 右键菜单注册失败时保留那条提示，别被清掉。
+        self.notice = menu_notice;
         if self.search_preferences_changed() {
             self.refresh_search(context);
         }
+    }
+
+    /// 按设置里的开关安装 / 移除资源管理器右键菜单，返回要留在状态栏的提示。
+    ///
+    /// 实际状态以注册表为准：键在但命令指向旧路径 / 旧语言时视为 `Stale`，按“想开”
+    /// 重新写一遍即可修正；键不在且用户也没开时不碰注册表（打开设置后直接点确定不会
+    /// 意外安装）。失败时把草稿开关回滚成注册表实际状态，避免界面显示已开启而菜单没有。
+    fn sync_explorer_menu(&mut self, previous: &Settings) -> Option<String> {
+        use cabin_shell_win::ExplorerMenuState;
+        let want = self.core.settings.explorer_context_menu;
+        let state = cabin_shell_win::explorer_menu_state();
+        let relabel = previous.language != self.core.settings.language;
+        let mut notice = None;
+        if want && (state != ExplorerMenuState::Current || relabel) {
+            match cabin_shell_win::install_explorer_menu() {
+                Ok(()) => {
+                    if !previous.explorer_context_menu {
+                        notice = Some(tr("已加入资源管理器右键菜单").to_string());
+                    }
+                }
+                Err(error) => {
+                    self.core.settings.explorer_context_menu =
+                        cabin_shell_win::explorer_menu_state() != ExplorerMenuState::Missing;
+                    notice = Some(tr_args(
+                        "资源管理器右键菜单更新失败：{error}",
+                        &[("error", &error.to_string())],
+                    ));
+                }
+            }
+        } else if !want && state != ExplorerMenuState::Missing {
+            match cabin_shell_win::uninstall_explorer_menu() {
+                Ok(()) => {
+                    if previous.explorer_context_menu {
+                        notice = Some(tr("已从资源管理器右键菜单移除").to_string());
+                    }
+                }
+                Err(error) => {
+                    self.core.settings.explorer_context_menu = true;
+                    notice = Some(tr_args(
+                        "资源管理器右键菜单更新失败：{error}",
+                        &[("error", &error.to_string())],
+                    ));
+                }
+            }
+        }
+        notice
     }
 
     /// 按当前语言重写内置位置的标签标题（主页 / 图库 / 此电脑 / 回收站 / 网络）。
