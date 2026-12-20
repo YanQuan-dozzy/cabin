@@ -133,11 +133,37 @@ pub(in crate::explorer) use background::{
     content_search_summary, local_search_roots, search_summary, search_tab_title,
 };
 #[cfg(test)]
-pub(in crate::explorer) use background::{scan_budget, sort_appended_search_hits, sort_search_hits};
+pub(in crate::explorer) use background::{
+    minimum_publish_growth, scan_budget, sort_appended_search_hits, sort_search_hits,
+};
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 结果越大发布步长越大：超大结果集不能每 1/16 就整表归并 + UI 重建一次。
+    #[test]
+    fn publish_growth_backs_off_for_huge_result_sets() {
+        // 普通规模仍按 1/16（下限 256）推，条数跟得上进度。
+        assert_eq!(minimum_publish_growth(0), 1);
+        assert_eq!(minimum_publish_growth(1_000), 1);
+        assert_eq!(minimum_publish_growth(2_000), 256);
+        assert_eq!(minimum_publish_growth(16_000), 1_000);
+        // 超过 4 万后步长拉到 1/4。
+        assert_eq!(minimum_publish_growth(40_000), 10_000);
+        assert_eq!(minimum_publish_growth(80_000), 20_000);
+        // 超过 25 万后按 1/2 推：整个搜索的归并成本是终态的常数倍。
+        assert_eq!(minimum_publish_growth(250_000), 125_000);
+        assert_eq!(minimum_publish_growth(1_000_000), 500_000);
+        // 单调不减，且不会大过当前结果数（否则永远发不出中间快照）。
+        let mut previous = 0;
+        for count in (0..5_000_000).step_by(9_973) {
+            let growth = minimum_publish_growth(count);
+            assert!(growth >= previous, "{count} 的步长 {growth} 比前一个 {previous} 小");
+            assert!(growth <= count.max(1), "增长阈值 {growth} 超过当前总数 {count}");
+            previous = growth;
+        }
+    }
 
     /// 索引路线把整批命中先并进累计结果、结束时只发一次终态快照：
     /// 中间不再多渲染一遍同一份大列表。

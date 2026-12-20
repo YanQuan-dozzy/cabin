@@ -63,18 +63,40 @@ impl Worker {
         loop {
             let request = match deferred.take() {
                 Some(request) => request,
-                None => match requests.recv() {
+                None => match requests.try_recv() {
                     Ok(request) => request,
-                    Err(_) => break,
+                    Err(mpsc::TryRecvError::Empty) => {
+                        // 被搜索让路的补建在这里续上：先把通道里排队的搜索全处理完
+                        // （上面 try_recv 已取空），空闲时再给任务换一份新令牌继续扫。
+                        if self.resume_warm() {
+                            self.warm(&requests, &mut deferred);
+                            continue;
+                        }
+                        match requests.recv() {
+                            Ok(request) => request,
+                            Err(_) => break,
+                        }
+                    }
+                    Err(mpsc::TryRecvError::Disconnected) => break,
                 },
             };
             match request {
                 Request::Search(job) => self.serve(job),
-                Request::Warm { roots, rebuild } => {
-                    self.warm(roots, rebuild, &requests, &mut deferred);
-                }
+                Request::Warm => self.warm(&requests, &mut deferred),
             }
         }
+    }
+
+    /// 有没有被搜索让路、等空闲续建的补建任务。有就换一份未取消的令牌并准备好。
+    pub(super) fn resume_warm(&self) -> bool {
+        let Ok(mut gate) = self.warm_cancel.lock() else {
+            return false;
+        };
+        if gate.halted || gate.queued || !gate.pending || gate.tasks.is_empty() {
+            return false;
+        }
+        gate.token = CancelToken::new();
+        true
     }
 
     pub(super) fn serve(&mut self, job: SearchJob) {
@@ -164,46 +186,47 @@ impl Worker {
         volume.journal(&CancelToken::new()).is_ok()
     }
 
-    /// 后台补建索引。只在调用方这一轮已经用遍历出完结果之后调用。
+    /// 后台补建索引。任务从共享的 [`WarmGate`] 任务表里取：正在建时新排进来的卷会
+    /// 在卷与卷之间接着做；被搜索让路或用户取消时当前卷放回队首，不会丢。
     ///
-    /// `rebuild` 为真表示这是用户点「重建索引」发起的一轮：先撤掉判死结论、
-    /// 一次性重建机会与内存里的旧索引，再无条件整卷扫一遍。
-    pub(super) fn warm(
-        &mut self,
-        roots: Vec<PathBuf>,
-        rebuild: bool,
-        requests: &Receiver<Request>,
-        deferred: &mut Option<Request>,
-    ) {
+    /// 用户点「重建索引」的任务带 `rebuild` 标记：先撤掉判死结论、一次性重建机会与
+    /// 内存里的旧索引，再无条件整卷扫一遍。
+    pub(super) fn warm(&mut self, requests: &Receiver<Request>, deferred: &mut Option<Request>) {
         let _building =
             BuildingGuard::new(Arc::clone(&self.building), Arc::clone(&self.heartbeat));
         // 进度事件没人看：接收端一丢，`send` 就静默失败。
         let (sink, _) = mpsc::channel();
-        // 用共享令牌而不是每次 `CancelToken::new()`：新建的那份没人能取消，
-        // 用户继续输入时整卷扫描照样占着宿主线程。开始处理这一轮就清掉 `pending`，
-        // 允许下一轮（如用户点重建）在它结束后排队。
+        // 用闸里的共享令牌：搜索发查询时只取消令牌让路，进度留在 `paused_scans`，
+        // 搜索结束后 `run` 会换一份新令牌继续扫。
         let cancel = match self.warm_cancel.lock() {
             Ok(mut gate) => {
-                gate.pending = false;
+                gate.queued = false;
+                gate.pending = true;
                 gate.token.clone()
             }
             // 锁只在赋值期间短暂持有，中毒说明工作线程崩了：退化成一份不可取消的令牌。
             Err(_) => CancelToken::new(),
         };
-        for root in roots {
-            // 有新搜索进来就让路：补建索引是后台活，不该让用户等它跑完。
-            // 只在卷与卷之间让路——单卷建索引可能几十秒，但入口已经由
-            // [`IndexHost::is_building`] 挡掉，这里只兜并发窗口。
+        loop {
+            // 有新请求进来先处理搜索：后台建索引不该让用户等它跑完。
             if let Ok(request) = requests.try_recv() {
                 *deferred = Some(request);
                 break;
             }
             if cancel.is_cancelled() {
-                // 用户已经继续输入：这一轮补建作废，也不能记 `unusable`——
+                // 用户已经继续输入或点了取消：这一轮让路，不能记 `unusable`——
                 // 主动让路不等于这卷建不出索引。
                 break;
             }
-            if rebuild {
+            let task = match self.warm_cancel.lock() {
+                Ok(mut gate) => gate.take_task(),
+                Err(_) => None,
+            };
+            let Some(task) = task else {
+                break;
+            };
+            let root = task.root;
+            if task.rebuild {
                 // 重建要先把上一轮的结论清掉：`warm_skips` 会跳过已就绪与已判死的卷，
                 // 不清就等于「点了重建什么都不发生」。
                 self.reset_verdict(&root);
@@ -211,11 +234,16 @@ impl Worker {
                 continue;
             }
             if self.total_heap_bytes() >= WARM_HEAP_BUDGET {
+                // 预算已满：这一轮不再建其余卷，清掉待办免得自动续建空转。
+                if let Ok(mut gate) = self.warm_cancel.lock() {
+                    gate.tasks.clear();
+                    gate.pending = false;
+                }
                 break;
             }
             // 先探一次 USN 日志再做整卷扫描：非提权路径的 `prepare` 会先 `build_scanned`
             // 把整卷递归一遍，扫完才发现没有日志再整份 `forget`——那份扫描纯属白烧
-            // （映射网络盘上还会真的走网络）。日志拿不到就直接记 `unusable`。
+            //（映射网络盘上还会真的走网络）。日志拿不到就直接记 `unusable`。
             if !Self::journal_available(&root) {
                 self.mark_unusable(&root, IndexProblem::NoJournal);
                 continue;
@@ -226,7 +254,20 @@ impl Worker {
                     .get(&volume_key(&root))
                     .is_some_and(|volume| volume.has_journal);
             if !built && cancel.is_cancelled() {
-                // 扫描被搜索打断：这不是「这卷建不出索引」，留给下一轮补建。
+                let mut gate = self.warm_cancel.lock().ok();
+                let halted = gate.as_ref().is_none_or(|gate| gate.halted);
+                if let Some(gate) = gate.as_mut() {
+                    if halted {
+                        // 用户取消：状态退回「尚未建立」，卷留在表里供下次普通补建续扫。
+                        gate.push_task(root.clone(), false);
+                    } else {
+                        // 搜索让路：放回队首，搜索结束后自动续建。
+                        gate.requeue_front(root.clone());
+                    }
+                }
+                if halted {
+                    self.set_state(&root, VolumeIndexState::NotBuilt);
+                }
                 break;
             }
             if !built {
@@ -235,6 +276,12 @@ impl Worker {
                 self.forget(&root);
                 self.mark_unusable(&root, IndexProblem::Unreadable);
             }
+        }
+        // 收尾：还有待办且没被用户叫停就保持 `pending`，`run` 空闲时会自动续建；
+        // 队列清空（全部做完 / 预算已满）或用户取消时收掉标记。
+        if let Ok(mut gate) = self.warm_cancel.lock() {
+            gate.queued = false;
+            gate.pending = !gate.halted && !gate.tasks.is_empty();
         }
     }
 
@@ -406,6 +453,9 @@ impl Worker {
         }
         self.forget(root);
         if cancel.is_cancelled() {
+            // 让路 / 取消：扫描进度留在 `paused_scans`，状态仍算「建立中」（待续建），
+            // 不要退回「尚未建立」让人以为这块盘从来没开始建。
+            self.set_state(root, VolumeIndexState::Building);
             return false;
         }
         // 从这里开始真的扫盘：设置页要能看出这块盘正在建立（`Ready` 之外的第二种「有活」）。
@@ -449,10 +499,17 @@ impl Worker {
                 self.mark_ready(root);
                 true
             }
-            // 建不出来（被取消 / 非 NTFS / 不可读）：状态退回「尚未建立」，
-            // 要不要判死由调用方决定（`warm` 会记 `unusable`，这里是查询路径）。
+            // 建不出来（被取消 / 非 NTFS / 不可读）：取消是「等会儿接着建」，状态留
+            // 在「建立中」；其余情况退回「尚未建立」，要不要判死由调用方决定。
             _ => {
-                self.set_state(root, VolumeIndexState::NotBuilt);
+                self.set_state(
+                    root,
+                    if cancel.is_cancelled() {
+                        VolumeIndexState::Building
+                    } else {
+                        VolumeIndexState::NotBuilt
+                    },
+                );
                 false
             }
         }

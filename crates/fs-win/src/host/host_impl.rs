@@ -74,13 +74,24 @@ impl IndexHost {
 
     /// 摘掉一个心跳已过期的「正在建索引」标记，并取消旧一轮的令牌与排队标记。
     ///
-    /// `enqueue_warm` 在持有闸锁时自己内联做同样的事（不能在这里再锁一次）。
+    /// `enqueue_tasks` 在持有闸锁时自己内联做同样的事（不能在这里再锁一次）。
     pub(super) fn release_stale_building(&self) {
         self.building.store(false, Ordering::Release);
         self.heartbeat.store(0, Ordering::Release);
         if let Ok(mut gate) = self.warm_cancel.lock() {
+            gate.queued = false;
             gate.pending = false;
+            gate.halted = true;
             gate.token.cancel();
+            gate.tasks.clear();
+        }
+        // 线程卡死时状态不能永久停在「建立中」。
+        if let Ok(mut statuses) = self.statuses.write() {
+            for status in statuses.values_mut() {
+                if status.state == VolumeIndexState::Building {
+                    status.state = VolumeIndexState::NotBuilt;
+                }
+            }
         }
     }
 
@@ -94,13 +105,49 @@ impl IndexHost {
             .is_ok_and(|unusable| unusable.contains(&volume_key(root)))
     }
 
-    /// 取消正在后台进行的整卷补建，让紧随其后的查询不必排在它后面。
+    /// 取消正在后台进行的整卷补建。
     ///
-    /// [`Self::search_ready`] 发查询前会自动调用一次；UI 在 `is_building()` 分支里
-    /// 改为直接遍历时也要调用，否则整卷扫描会继续占着宿主线程和同一条盘。
+    /// 与 [`Self::cancel_rebuild`] 相同：取消令牌并记住「用户叫停」，不再自动续建。
+    /// 已被扫描过的进度留在 `PendingScan`，下一次 `warm` / `rebuild` 从头续上。
+    /// 新搜索发查询时走的是内部「让路」（只取消令牌、搜索结束后自动续建），不走这里。
     pub fn cancel_warm(&self) {
-        if let Ok(gate) = self.warm_cancel.lock() {
-            gate.cancel();
+        self.halt_warm();
+    }
+
+    /// 是否还有后台补建工作在排队、进行或被让路待续建。
+    ///
+    /// UI 设置页的状态刷新节拍用它决定是否继续轮询：只在 `is_building()` 时续拍会
+    /// 漏掉「刚入队、工作线程还没开始」的那一拍，状态就停在旧的「尚未建立」。
+    pub fn has_pending_work(&self) -> bool {
+        if self.is_building() {
+            return true;
+        }
+        self.warm_cancel
+            .lock()
+            .is_ok_and(|gate| gate.pending || gate.queued)
+    }
+
+    fn halt_warm(&self) {
+        let Ok(mut gate) = self.warm_cancel.lock() else {
+            return;
+        };
+        gate.token.cancel();
+        gate.halted = true;
+        gate.pending = false;
+        // 用户叫停的是「重建」这件事：剩下的卷留在表里供下次普通补建续扫，但不再强制重建。
+        for task in &mut gate.tasks {
+            task.rebuild = false;
+        }
+        let roots: Vec<PathBuf> = gate.tasks.iter().map(|task| task.root.clone()).collect();
+        drop(gate);
+        if let Ok(mut statuses) = self.statuses.write() {
+            for root in roots {
+                if let Some(status) = statuses.get_mut(&volume_key(&root)) {
+                    if status.state == VolumeIndexState::Building {
+                        status.state = VolumeIndexState::NotBuilt;
+                    }
+                }
+            }
         }
     }
 
@@ -124,16 +171,15 @@ impl IndexHost {
     /// 重建与后台补建共用同一份取消令牌：新的搜索（[`Self::search_ready`] 会先
     /// `cancel_warm`）与 [`Self::cancel_rebuild`] 都能让它立刻让路。
     pub fn rebuild(&self, roots: Vec<PathBuf>) -> bool {
-        self.enqueue_warm(roots, true)
+        self.enqueue_tasks(roots, true)
     }
 
     /// 取消正在进行的重建。
     ///
-    /// 与 [`Self::cancel_warm`] 是同一份令牌：重建和后台补建共用一条宿主线程，
-    /// 取消谁都是让整卷扫描尽早让路。被取消的卷不会记成「不可用」——
-    /// 主动让路不等于这块盘建不出索引。
+    /// 与 [`Self::cancel_warm`] 相同：取消扫描、不自动续建。被取消的卷不会记成
+    /// 「不可用」——主动让路不等于这块盘建不出索引；已扫进度留给下次补建续上。
     pub fn cancel_rebuild(&self) {
-        self.cancel_warm();
+        self.halt_warm();
     }
 
     /// 发起一轮搜索：已就绪的卷查索引，其余根退回遍历（`Mode::Ready` 不会现场建索引）。
@@ -146,7 +192,7 @@ impl IndexHost {
     ) -> IndexSearch {
         // 先让后台的整卷扫描让路：宿主只有一条线程，不取消的话这一轮查询要排在
         // 它后面（用户敲下一个字时那一轮就白等）。取消与查询入队在闸锁内一步完成，
-        // 不会与并发的 `enqueue_warm` 交错成「取消了旧令牌、新令牌又排进来」。
+        // 不会与并发的 `enqueue_tasks` 交错成「取消了旧令牌、新令牌又排进来」。
         self.request(roots, None, query, options, cancel, Mode::Ready)
     }
 
@@ -250,45 +296,69 @@ impl IndexHost {
         IndexSearch { events }
     }
 
-    /// 让后台把这些卷的索引建出来，供下一轮搜索使用。本轮不会用到结果。
+    /// 让后台把这些卷的索引建出来，供下一轮搜索使用。
     ///
-    /// 由调用方在「这一轮已经用遍历出完结果」之后调用：建索引是整盘扫描，
-    /// 和正在进行的遍历抢同一条盘只会两边都变慢。`building` 要等工作线程真正开始
-    /// 补建才置位——排在队列里的请求还没开始扫盘，不该让 UI 提前退回遍历。
+    /// 可以在任意时刻调用（包括这一轮搜索还在遍历、或某块盘正在建）：任务会并入
+    /// 共享队列，正在跑的补建在卷之间接着取，被搜索让路后也会自动续建，不再丢失。
     pub fn warm(&self, roots: Vec<PathBuf>) {
-        self.enqueue_warm(roots, false);
+        if roots.is_empty() {
+            return;
+        }
+        self.enqueue_tasks(roots, false);
     }
 
-    /// 提交一轮后台建索引。`rebuild` 为真时工作线程会先撤掉判死结论与旧索引。
+    /// 提交一轮后台建索引。`rebuild` 为真表示用户明确要求重建：工作线程会先撤掉
+    /// 判死结论与旧索引再整卷扫一遍。
     ///
-    /// 返回 `false` 只有三种：没有根、正在建索引（不再排队）、宿主线程已退出。
-    pub(super) fn enqueue_warm(&self, roots: Vec<PathBuf>, rebuild: bool) -> bool {
+    /// 返回 `false`：正在建索引（或已有重建在排队）时不叠第二轮整卷扫描；
+    /// 带 `rebuild` 且用户刚取消过时也不自动续建；宿主线程已退出时同样返回 `false`。
+    pub(super) fn enqueue_tasks(&self, roots: Vec<PathBuf>, rebuild: bool) -> bool {
         if roots.is_empty() {
             return true;
         }
-        // 取消令牌、`pending` 与入队在同一把闸锁里检查 / 修改：两次 `rebuild` 同时
-        // 进来也只会排一轮；正在跑的那一轮（`building` 为真）直接拒绝，免得换掉它
-        // 手持的旧令牌变成取消不到的孤儿。
+        // 取消令牌、排队 / 待续标记与任务表在同一把闸锁里检查和修改：并发的两次
+        // 入队不会各排一条请求，也不会换掉正在跑的扫描手持的令牌。
         let mut gate = match self.warm_cancel.lock() {
             Ok(gate) => gate,
             Err(_) => return false,
         };
-        if self.building.load(Ordering::Acquire) {
-            if self.building_fresh() {
-                return false;
-            }
-            // 心跳过期：与 `is_building` 同一套兜底，复位后照常排新一轮（已持有闸锁）。
+        // 心跳过期的「正在建索引」与 `is_building` 用同一套兜底先复位。
+        if self.building.load(Ordering::Acquire) && !self.building_fresh() {
             self.building.store(false, Ordering::Release);
             self.heartbeat.store(0, Ordering::Release);
             gate.token.cancel();
+            gate.queued = false;
             gate.pending = false;
+            gate.halted = true;
+            gate.tasks.clear();
         }
-        if gate.pending {
-            return false;
+        let running = self.building.load(Ordering::Acquire) && self.building_fresh();
+        if rebuild {
+            // 用户要求重建：正在建或已排队的补建都直接拒绝，避免两次整卷扫描叠在一起。
+            if running || gate.queued {
+                return false;
+            }
+            // 同一块卷上旧的普通补建升级成重建，其余卷的待办保留。
+            gate.tasks.retain(|task| {
+                !roots
+                    .iter()
+                    .any(|root| volume_key(root) == volume_key(&task.root))
+            });
+        }
+        for root in roots {
+            gate.push_task(root, rebuild);
+        }
+        gate.halted = false;
+        gate.pending = true;
+        if gate.queued || running {
+            // 已有补建在排队或正在跑：它会从任务表里继续取（被搜索让路后自动续建）。
+            return true;
         }
         gate.token = CancelToken::new();
+        gate.queued = true;
         gate.pending = true;
-        if self.requests.send(Request::Warm { roots, rebuild }).is_err() {
+        if self.requests.send(Request::Warm).is_err() {
+            gate.queued = false;
             gate.pending = false;
             self.building.store(false, Ordering::Release);
             return false;

@@ -142,7 +142,7 @@ CI (`.github/workflows/core.yml`) runs the four pure-logic crates on Linux and t
 - Windows x64 only; UI languages are Chinese and English, while menus and error text drawn by Windows follow the Windows language.
 - Mica is not enabled on Windows 10; forcing the Windows 11 look there uses Segoe UI and a solid window background.
 - Explorer context menu entries are static verbs written under the current user's `HKCU\Software\Classes` only: Windows 11's compact menu keeps them under "Show more options". Showing them directly in the main menu requires an `IExplorerCommand` extension and MSIX registration, which is not provided.
-- Whole-drive name indexes are built in the background: the first search walks directories, and development folders such as `node_modules` and `target` are excluded from indexes.
+- Whole-drive name indexes are built in the background while the first search walks directories; each volume uses its index as soon as it is ready, and interrupted builds resume from saved progress. Development folders such as `node_modules` and `target` are excluded from indexes.
 - Content search prefers the Windows Search index; the local fallback scan runs under file-count, byte, and time budgets.
 - Sharing, media, archives, and system menus depend on the local Windows version, installed components, and shell extensions.
 - For single-file distribution use MSIX; the portable build must keep the runtime DLLs next to `cabin.exe`.

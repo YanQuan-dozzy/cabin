@@ -181,6 +181,10 @@ impl ExplorerView {
             },
             draft: String::new(),
         });
+        if !menu_only {
+            // 后台可能在补建索引：设置页开着时按节拍刷新「建立中 / 就绪」。
+            self.schedule_index_status_tick(context);
+        }
     }
 
     /// 打开自定义菜单对话框时在后台枚举一次系统菜单，补全「其他应用的功能」清单。

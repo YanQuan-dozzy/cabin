@@ -39,7 +39,8 @@ pub(super) fn search_in_background(
     publisher.finish(stats)
 }
 
-/// 全盘搜索：已有可信索引的本地盘走索引，其余根（网络盘、索引还没就绪的盘）走遍历。
+/// 全盘搜索：已就绪的本地盘走索引，其余根（网络盘、索引还没就绪的盘）走遍历，
+/// 同时把没就绪的本地盘排进后台补建。
 ///
 /// 只在「所有磁盘」范围用索引：这里的 `roots` 都是卷根，每块卷整卷查一遍；
 /// 目录内递归由 [`folder_search_in_background`] 按目录前缀查同一份索引。
@@ -47,6 +48,9 @@ pub(super) fn search_in_background(
 ///
 /// 索引这条路本身也可能走不通（宿主线程已退出 / 回放判索引不再可信）：那时不能当作用户
 /// 取消静默返回空，必须把这些盘退回遍历重跑，否则全盘搜索会永久给出「没有结果」。
+///
+/// 补建不在末尾才排：全盘遍历耗时长，又会被下一次输入随时取消，排在末尾就永远轮不到；
+/// 每一次全盘搜索都把没就绪的盘并入宿主任务表，宿主在查询结束后自动续建。
 pub(super) fn drive_search_in_background(
     roots: &[PathBuf],
     query: Option<&Query>,
@@ -65,36 +69,45 @@ pub(super) fn drive_search_in_background(
     let host = IndexHost::shared();
     // 每轮只算一次：`indexable()` 要问盘类型与文件系统，分开算会让同一个根问两遍。
     let supported: Vec<bool> = roots.iter().map(|root| indexable(root)).collect();
-    // 索引正在后台补建时不发查询：宿主只有一条线程，查询会排到整轮建索引后面，
-    // 用户敲下一个字就白等。这一轮直接遍历。
+    // 逐根选路：已就绪的盘本轮就查索引（即便另一块盘正在后台建索引——宿主会先把
+    // 扫描让路给查询，查完自动续建）；没就绪的根才走遍历。
     let mut indexed = Vec::new();
     let mut walked = Vec::new();
-    if host.is_building() {
-        // 后台正在整卷建索引：这一轮直接遍历，先叫停补建，否则它会继续占着宿主线程
-        // 和同一条盘，遍历只会跟它互相抢 IO。
-        host.cancel_warm();
-        walked.extend_from_slice(roots);
-    } else {
-        for (root, supported) in roots.iter().cloned().zip(supported.iter().copied()) {
-            if supported && host.is_ready(&root) {
-                indexed.push(root);
-            } else {
-                walked.push(root);
-            }
+    for (root, supported) in roots.iter().cloned().zip(supported.iter().copied()) {
+        if supported && host.is_ready(&root) {
+            indexed.push(root);
+        } else {
+            walked.push(root);
         }
     }
+    // 补建在**发查询之前**就排进宿主：不能等遍历出完结果——全盘遍历又长又常被下一次
+    // 输入取消，排在末尾等于永远轮不到（旧实现还会被 `cancel_warm` + 拒绝入队丢干净，
+    // 界面就一直停在「所有盘：尚未建立」）。宿主的任务表会合并去重，并与扫描互不丢。
+    let pending: Vec<PathBuf> = roots
+        .iter()
+        .zip(&supported)
+        .filter(|(root, supported)| **supported && !host.is_ready(root) && !host.is_unusable(root))
+        .map(|(root, _)| root.clone())
+        .collect();
     let mut publisher = HitPublisher::new(cancel, token, publish);
     let mut stats = SearchStats::default();
-    if !indexed.is_empty() {
+    let index_query = (!indexed.is_empty()).then(|| {
+        host.search_ready(indexed.clone(), query.clone(), options.clone(), cancel.clone())
+    });
+    host.warm(pending);
+    if let Some(search) = index_query {
         // 命中先攒着不发布：这条路过不去时整批结果要换成遍历结果，已经贴到列表里的
-        // 命中收不回来，只会留成重复项。
-        let mut hits = Vec::new();
+        // 命中收不回来，只会留成重复项。边收边装箱成 `Arc<Entry>`，百万级索引结果
+        // 不在收齐后同时占两份 `Entry`。
+        let mut hits: Vec<(i32, Arc<Entry>)> = Vec::new();
         let mut done = false;
-        let search =
-            host.search_ready(indexed.clone(), query.clone(), options.clone(), cancel.clone());
         for event in search.events {
             match event {
-                IndexEvent::Batch { hits: batch, .. } => hits.extend(batch),
+                IndexEvent::Batch { hits: batch, .. } => hits.extend(
+                    batch
+                        .into_iter()
+                        .map(|hit| (hit.score, Arc::new(hit.entry))),
+                ),
                 IndexEvent::Done { stats: counted, .. } => {
                     stats = counted;
                     done = true;
@@ -112,7 +125,7 @@ pub(super) fn drive_search_in_background(
             stats = SearchStats::default();
             walked.extend(indexed);
         } else {
-            publisher.extend(hits);
+            publisher.extend_scored(hits);
         }
     }
     if !walked.is_empty() && !cancel.is_cancelled() {
@@ -122,19 +135,6 @@ pub(super) fn drive_search_in_background(
         stats.scanned += rest.scanned;
         stats.matched += rest.matched;
         stats.cancelled |= rest.cancelled;
-    }
-    if !cancel.is_cancelled() {
-        // 补建索引是整盘扫描：等这一轮用遍历出完结果再排，别和它抢同一条盘。
-        // 已判死（没有可回放日志 / 非 NTFS）的根不再排，否则每轮搜索都要重扫一遍。
-        let pending: Vec<PathBuf> = roots
-            .iter()
-            .zip(&supported)
-            .filter(|(root, supported)| {
-                **supported && !host.is_ready(root) && !host.is_unusable(root)
-            })
-            .map(|(root, _)| root.clone())
-            .collect();
-        host.warm(pending);
     }
     publisher.finish(stats)
 }
@@ -171,20 +171,18 @@ pub(super) fn folder_search_in_background(
         let stats = search_tree(root, query, options, cancel, &mut |batch, _| {
             publisher.push(batch);
         });
-        if !cancel.is_cancelled() {
-            // 补建索引放在这一轮结果出完之后：整卷扫描和正在跑的遍历抢同一条盘，
-            // 只会两边都变慢。
-            if let Some(volume) = volume_candidate
-                .filter(|volume| !host.is_ready(volume) && !host.is_unusable(volume))
-            {
-                host.warm(vec![volume]);
-            }
+        // 即使用户紧接着改了输入，也要把补建排上：任务会并入宿主队列，不会跟这一轮被取消的
+        // 遍历一起丢掉（与全盘搜索同一条规则）。
+        if let Some(volume) = volume_candidate
+            .filter(|volume| !host.is_ready(volume) && !host.is_unusable(volume))
+        {
+            host.warm(vec![volume]);
         }
         return publisher.finish(stats);
     };
     // 命中先攒着不发布：这条路过不去时整批结果要换成遍历结果，已经贴到列表里的
-    // 命中收不回来，只会留成重复项。
-    let mut hits = Vec::new();
+    // 命中收不回来，只会留成重复项。边收边装箱，避免大结果同时占两份 `Entry`。
+    let mut hits: Vec<(i32, Arc<Entry>)> = Vec::new();
     let mut stats = SearchStats::default();
     let mut done = false;
     let search = host.search_ready_in(
@@ -196,7 +194,11 @@ pub(super) fn folder_search_in_background(
     );
     for event in search.events {
         match event {
-            IndexEvent::Batch { hits: batch, .. } => hits.extend(batch),
+            IndexEvent::Batch { hits: batch, .. } => hits.extend(
+                batch
+                    .into_iter()
+                    .map(|hit| (hit.score, Arc::new(hit.entry))),
+            ),
             IndexEvent::Done { stats: counted, .. } => {
                 stats = counted;
                 done = true;
@@ -215,7 +217,7 @@ pub(super) fn folder_search_in_background(
             publisher.push(batch);
         });
     } else {
-        publisher.extend(hits);
+        publisher.extend_scored(hits);
     }
     publisher.finish(stats)
 }
@@ -283,6 +285,25 @@ pub(super) fn indexable_drive(remote: bool, is_ntfs: impl FnOnce() -> bool) -> b
     !remote && is_ntfs()
 }
 
+/// 中间快照相对上次发布至少要新增多少条命中。
+///
+/// 发布一次就要把累计命中归并一遍、再让 UI 重建虚拟键映射（O(总数)）。小结果集里
+/// 用 1/16 的小步长让条数跟得上进度；但十万级以上的超大结果集（全盘搜常见短词）还
+/// 按 1/16 推，会把后台线程与 UI 线程同时压满（持续卡顿、界面假死甚至被系统回收内存）。
+/// 结果越大步长越大：整个搜索的发布 + 归并总成本从约 17 倍终态降到约 2 倍终态，
+/// 列表仍在增长，结束时一定有完整快照。
+pub(in crate::explorer) fn minimum_publish_growth(previous: usize) -> usize {
+    if previous >= 250_000 {
+        (previous / 2).max(4_096)
+    } else if previous >= 40_000 {
+        (previous / 4).max(1_024)
+    } else if previous >= 2_000 {
+        (previous / 16).max(256)
+    } else {
+        1
+    }
+}
+
 /// 把命中攒成快照并按节拍发布。遍历与「索引 + 遍历」两条路共用，
 /// 保证发布节拍、取消语义与最终快照的构造方式完全一致。
 pub(super) struct HitPublisher<'a, P: FnMut(Msg) -> bool> {
@@ -318,11 +339,21 @@ impl<'a, P: FnMut(Msg) -> bool> HitPublisher<'a, P> {
     /// 就会走 `finish`，这时再发一条 `SearchBatch` 只会让 UI 把同一份百万级列表
     /// 完整渲染两遍。遍历路径仍走 `push` 按节拍发中间快照。
     pub(super) fn extend(&mut self, batch: Vec<Hit>) {
-        self.hits.extend(
+        self.extend_scored(
             batch
                 .into_iter()
-                .map(|hit| (hit.score, Arc::new(hit.entry))),
+                .map(|hit| (hit.score, Arc::new(hit.entry)))
+                .collect(),
         );
+    }
+
+    /// 收已经装箱的命中（索引路线边收边装箱）。
+    ///
+    /// 索引查询先把整批事件收齐再交战（中途失败要整批换成遍历结果）。先攒
+    /// `Vec<Hit>`（每个 `Entry` 内联 ~400 字节）再整体 `Arc::new` 会让百万级结果在
+    /// 转换瞬间同时占两份；按批装箱后只留 `(分数, Arc)`，峰值直接减半。
+    pub(super) fn extend_scored(&mut self, batch: Vec<(i32, Arc<Entry>)>) {
+        self.hits.extend(batch);
     }
 
     pub(super) fn push(&mut self, batch: Vec<Hit>) {
@@ -331,11 +362,7 @@ impl<'a, P: FnMut(Msg) -> bool> HitPublisher<'a, P> {
         // 列表渲染现在已经比旧实现便宜（虚拟键映射更快、发布不再整表排序），
         // 上千项后改为每次至少增长 1/16（至少 256 条）就推一版，让显示数量跟得上
         // 搜索进度；旧阈值 25% 会让十万条结果整轮只刷新十几次，列表长时间停在旧数字。
-        let minimum_growth = if previous >= 2_000 {
-            (previous / 16).max(256)
-        } else {
-            1
-        };
+        let minimum_growth = minimum_publish_growth(previous);
         if !self.cancel.is_cancelled()
             && self.last_publish.elapsed() >= SEARCH_PUBLISH_INTERVAL
             && self.hits.len() - previous >= minimum_growth

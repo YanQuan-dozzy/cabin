@@ -142,7 +142,7 @@ CI（`.github/workflows/core.yml`）在 Linux 上测试四个纯逻辑 crate，�
 - 仅支持 Windows x64；界面语言为中文与 English，系统绘制的菜单与错误文本跟随 Windows 语言。
 - Windows 10 上不启用 Mica；强制 Win11 观感时使用 Segoe UI 与纯色窗口背景。
 - 资源管理器右键菜单只写入当前用户 `HKCU\Software\Classes` 的静态动词项：Windows 11 新版精简菜单把它收在「显示更多选项」里，要在主菜单直接显示需额外的 `IExplorerCommand` 扩展与 MSIX 注册，当前不提供。
-- 全盘名称索引在后台建立：首次搜索走目录遍历，`node_modules`、`target` 等开发目录默认不入索引。
+- 全盘名称索引在后台建立：首次搜索出结果的同时开始建索引，每块盘建好后立即改用索引（被搜索打断会续扫）；`node_modules`、`target` 等开发目录默认不入索引。
 - 正文搜索优先使用 Windows Search 索引；本地回退扫描受文件数、字节数与时长预算限制。
 - 共享、媒体、压缩与系统菜单等能力依赖本机 Windows 版本、已安装组件与 Shell 扩展。
 - 单文件分发请使用 MSIX；便携版必须保留 `cabin.exe` 同目录的运行时 DLL。

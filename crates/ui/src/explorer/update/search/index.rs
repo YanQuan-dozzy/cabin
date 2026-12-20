@@ -48,12 +48,14 @@ impl ExplorerView {
         }
     }
 
-    /// 建立中时按节拍重绘，让「建立中 / 就绪」自己变过来；不在建立中就不续拍。
+    /// 建立中时按节拍重绘，让「建立中 / 就绪」自己变过来；没有待办就不续拍。
     pub(in crate::explorer) fn schedule_index_status_tick(
         &mut self,
         context: &ComponentContext<Self>,
     ) {
-        if !IndexHost::shared().is_building() {
+        // 刚入队的补建还没被工作线程取走时 `is_building()` 仍是假；用宿主的待办标记
+        // 判断，否则「重建」点下去后界面不会自己刷新到「建立中 / 就绪」。
+        if !IndexHost::shared().has_pending_work() {
             self.index_status_timer = None;
             return;
         }

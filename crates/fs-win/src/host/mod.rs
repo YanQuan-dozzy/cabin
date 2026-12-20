@@ -122,34 +122,51 @@ struct SearchJob {
 
 enum Request {
     Search(SearchJob),
-    /// 后台补建索引：不查、不回事件。
+    /// 唤醒后台补建索引：不查、不回事件。
     ///
-    /// `rebuild` 为真表示用户明确要求重建（设置页的「重建索引」）：先撤掉这一轮的
-    /// 判死结论与旧索引，再整卷扫一遍；为假是搜索后的顺带补建，跳过已就绪 / 已判死的卷。
-    Warm { roots: Vec<PathBuf>, rebuild: bool },
+    /// 具体建哪些卷、要不要先撤掉旧结论，都在 [`WarmGate`] 的任务表里；请求本身
+    /// 只负责把工作线程叫起来。这样「正在建时又来了新的补建 / 重建」不会丢。
+    Warm,
 }
 
-/// 后台补建的一把闸：取消令牌与「已有一轮排进队列」放在同一个锁里。
+/// 一条后台补建任务：卷根，以及是否由用户明确要求重建（先撤掉判死结论与旧索引）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct WarmTask {
+    root: PathBuf,
+    rebuild: bool,
+}
+
+/// 后台补建的一把闸：取消令牌、状态标记与待建任务放在同一个锁里。
 ///
-/// 取消令牌、换令牌与请求入队必须一步完成：分开做时，一次 `search_ready` 可能在
-/// `enqueue_warm` 换好新令牌之后才取消旧令牌，刚排的补建就取消不到；又或者两次
-/// `enqueue_warm` 同时看到 `building == false` 各排一轮。现在 `search_ready` 持锁
-/// 取消并入队，`enqueue_warm` 持锁检查 `pending`、换令牌并入队，两者严格有序。
+/// - `token`：取消本轮扫描。搜索发查询前会取消它让补建**让路**（`yield`），
+///   扫描进度留在 `PendingScan`，搜索结束后自动续建；用户点「取消重建」取消后不再自动续建。
+/// - `queued`：通道里已经排了一条 [`Request::Warm`]，避免重复唤醒。
+/// - `pending`：还有补建工作（排队 / 正在跑 / 被让路待续建）。UI 用它续接状态刷新。
+/// - `halted`：用户明确取消过（取消重建 / 旧接口 `cancel_warm`），不自动续建，
+///   等下一次 `warm` / `rebuild` 再恢复。
+/// - `tasks`：还没处理完的卷。被让路或新请求打断时当前卷放回队首，不会像旧实现
+///   那样随 `break` 一起丢掉——这正是「所有磁盘搜完索引还是尚未建立」的根因。
 #[derive(Clone)]
 struct WarmGate {
     token: CancelToken,
-    /// 已有一轮 Warm 在队列里或正在执行（工作线程开始处理时清零）。
+    queued: bool,
     pending: bool,
+    halted: bool,
+    tasks: Vec<WarmTask>,
 }
 
 impl WarmGate {
     pub(super) fn new() -> Self {
         Self {
             token: CancelToken::new(),
+            queued: false,
             pending: false,
+            halted: false,
+            tasks: Vec::new(),
         }
     }
 
+    /// 让当前扫描让路（搜索要发查询）。不改变 `pending` / `tasks`，搜索完自动续建。
     pub(super) fn cancel(&self) {
         self.token.cancel();
     }
@@ -158,6 +175,32 @@ impl WarmGate {
     pub(super) fn is_cancelled(&self) -> bool {
         self.token.is_cancelled()
     }
+
+    /// 加一条任务；同一块卷已经在表里时只升级「是否重建」，不重复排。
+    pub(super) fn push_task(&mut self, root: PathBuf, rebuild: bool) {
+        let key = volume_key(&root);
+        if let Some(task) = self
+            .tasks
+            .iter_mut()
+            .find(|task| volume_key(&task.root) == key)
+        {
+            task.rebuild |= rebuild;
+        } else {
+            self.tasks.push(WarmTask { root, rebuild });
+        }
+    }
+
+    pub(super) fn take_task(&mut self) -> Option<WarmTask> {
+        (!self.tasks.is_empty()).then(|| self.tasks.remove(0))
+    }
+
+    /// 把没做完的任务放回队首（同卷已在表里则不重复插）。
+    pub(super) fn requeue_front(&mut self, root: PathBuf) {
+        let key = volume_key(&root);
+        if !self.tasks.iter().any(|task| volume_key(&task.root) == key) {
+            self.tasks.insert(0, WarmTask { root, rebuild: false });
+        }
+    }
 }
 
 /// 索引宿主的句柄。`Sender` 是 `Sync`，可以在多个窗口之间共享。
@@ -165,7 +208,8 @@ pub struct IndexHost {
     requests: Sender<Request>,
     /// 已就绪的卷根（工作线程写，UI 只读）。键见 [`volume_key`]。
     ready: Arc<RwLock<HashSet<String>>>,
-    /// 有索引正在后台建立。这期间不要发查询：宿主只有一条线程，查询会排在整轮建索引后面。
+    /// 有索引正在后台建立。查询仍可照发：宿主会先让扫描让路、查完自动续建；
+    /// 这个标记用于状态展示、拒绝叠第二轮重建与心跳兜底。
     building: Arc<AtomicBool>,
     /// 最近一次扫描进展的时间（`now_millis`）。`building` 为真但心跳过期时按卡死处理。
     heartbeat: Arc<AtomicU64>,
@@ -431,8 +475,7 @@ mod tests {
         );
     }
 
-    /// UI 在 `is_building()` 分支里直接遍历前会调用 `cancel_warm()`：它必须取消
-    /// 与 `search_ready` 共享的那份令牌，让正在跑的整卷扫描真的让路。
+    /// `warm` 与 `request` 共用同一份取消令牌：取消它必须真的打断正在跑的扫描。
     #[test]
     fn cancel_warm_cancels_the_shared_token() {
         let (requests, _receiver) = mpsc::channel();
@@ -634,8 +677,11 @@ mod tests {
         let mut worker = test_worker();
         worker.mark_unusable(&root, IndexProblem::NoJournal);
         assert!(!worker.building.load(Ordering::Acquire));
+        if let Ok(mut gate) = worker.warm_cancel.lock() {
+            gate.push_task(root.clone(), false);
+        }
 
-        worker.warm(vec![root.clone()], false, &receiver, &mut None);
+        worker.warm(&receiver, &mut None);
 
         assert!(
             !worker.volumes.contains_key(&volume_key(&root)),
@@ -655,14 +701,62 @@ mod tests {
         if let Ok(token) = worker.warm_cancel.lock() {
             token.cancel();
         }
+        if let Ok(mut gate) = worker.warm_cancel.lock() {
+            gate.push_task(root.clone(), false);
+        }
 
-        worker.warm(vec![root.clone()], false, &receiver, &mut None);
+        worker.warm(&receiver, &mut None);
 
         assert!(worker.volumes.is_empty(), "取消后不该继续建索引");
         assert!(!worker.is_unusable(&root), "主动让路不等于「这卷建不出索引」");
         assert!(!worker.building.load(Ordering::Acquire));
+        // 被搜索让路不是丢任务：根留在队首，待搜索结束后自动续建。
+        let gate = worker.warm_cancel.lock().expect("闸锁");
+        assert!(gate.tasks.iter().any(|task| task.root == root), "让路后任务必须留着待续建");
+        assert!(gate.pending, "让路后必须保留待续建标记");
+        drop(gate);
         drop(requests);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 被让路的补建在宿主空闲时应能自动续建；用户取消、已排队或有任务在跑时不能抢。
+    #[test]
+    fn a_yielded_build_is_resumed_only_when_idle_and_not_halted() {
+        let worker = test_worker();
+        let root = PathBuf::from(r"C:\");
+        {
+            let mut gate = worker.warm_cancel.lock().expect("闸锁");
+            gate.token.cancel();
+            gate.push_task(root.clone(), false);
+            gate.pending = true;
+        }
+        assert!(worker.resume_warm(), "让路后的任务在空闲时要能续建");
+        assert!(
+            !worker.warm_cancel.lock().expect("闸锁").is_cancelled(),
+            "续建要换一份未取消的令牌"
+        );
+
+        {
+            let mut gate = worker.warm_cancel.lock().expect("闸锁");
+            gate.token.cancel();
+            gate.pending = true;
+            gate.halted = true;
+        }
+        assert!(!worker.resume_warm(), "用户取消过就不能自动续建");
+
+        {
+            let mut gate = worker.warm_cancel.lock().expect("闸锁");
+            gate.halted = false;
+            gate.queued = true;
+        }
+        assert!(!worker.resume_warm(), "通道里已排了唤醒请求时不要重复起一轮");
+
+        {
+            let mut gate = worker.warm_cancel.lock().expect("闸锁");
+            gate.queued = false;
+            gate.pending = false;
+        }
+        assert!(!worker.resume_warm(), "没有待办时不能空转");
     }
 
     /// 读共享状态表的辅助：与 UI 走 `IndexHost::status` 读的是同一份。
@@ -741,13 +835,78 @@ mod tests {
     fn rebuild_queues_one_forced_warm_request() {
         let (host, receiver) = test_host(false);
         assert!(host.rebuild(vec![PathBuf::from(r"C:\")]));
-        match receiver.try_recv() {
-            Ok(Request::Warm { roots, rebuild }) => {
-                assert_eq!(roots, vec![PathBuf::from(r"C:\")]);
-                assert!(rebuild, "这一轮必须带「重建」标记");
-            }
-            _ => panic!("应当排进一轮重建"),
+        assert!(matches!(receiver.try_recv(), Ok(Request::Warm)), "应当排进一轮重建");
+        let gate = host.warm_cancel.lock().expect("令牌锁");
+        assert_eq!(
+            gate.tasks,
+            vec![WarmTask {
+                root: PathBuf::from(r"C:\"),
+                rebuild: true,
+            }],
+            "这一轮必须带「重建」标记"
+        );
+    }
+
+    /// 正在建索引时再调 `warm`（不是重建）：任务并入队列等正在跑的那一轮接着建，
+    /// 不另排请求、不换掉它手里的令牌。
+    #[test]
+    fn warm_while_building_merges_into_the_running_build() {
+        let (host, receiver) = test_host(true);
+        assert!(host.has_pending_work(), "正在建索引也算有补建工作");
+
+        host.warm(vec![
+            PathBuf::from(r"D:\"),
+            PathBuf::from(r"E:\"),
+        ]);
+
+        assert!(receiver.try_recv().is_err(), "正在建索引时不该再排一轮请求");
+        let gate = host.warm_cancel.lock().expect("令牌锁");
+        assert!(gate.pending, "并入的任务要留下待办标记");
+        assert_eq!(gate.tasks.len(), 2, "新卷要进任务表");
+        assert!(gate.tasks.iter().all(|task| !task.rebuild));
+    }
+
+    /// 同一块卷反复 `warm` 只保留一条任务；大小写 / 尾斜杠不同的写法算同一块卷。
+    #[test]
+    fn warming_the_same_volume_twice_keeps_one_task() {
+        let (host, _receiver) = test_host(false);
+        host.warm(vec![PathBuf::from(r"C:\")]);
+        host.warm(vec![PathBuf::from("c:/")]);
+        let gate = host.warm_cancel.lock().expect("令牌锁");
+        assert_eq!(gate.tasks.len(), 1, "同一块卷不能重复排队");
+        assert_eq!(gate.tasks[0].root, PathBuf::from(r"C:\"));
+    }
+
+    /// 用户取消后不自动续建：标记 halted 且收掉 pending，状态从「建立中」退回「尚未建立」。
+    #[test]
+    fn cancelling_a_rebuild_halts_auto_resume() {
+        let (host, _receiver) = test_host(false);
+        if let Ok(mut gate) = host.warm_cancel.lock() {
+            gate.push_task(PathBuf::from(r"C:\"), true);
+            gate.pending = true;
         }
+        if let Ok(mut statuses) = host.statuses.write() {
+            statuses.insert(
+                volume_key(Path::new(r"C:\")),
+                IndexStatus {
+                    state: VolumeIndexState::Building,
+                    built_at: None,
+                },
+            );
+        }
+
+        host.cancel_rebuild();
+
+        let gate = host.warm_cancel.lock().expect("令牌锁");
+        assert!(gate.halted && !gate.pending, "取消后不该自动续建");
+        assert!(gate.tasks.iter().all(|task| !task.rebuild), "剩余的强制重建要降级成普通补建");
+        drop(gate);
+        assert!(!host.has_pending_work());
+        assert_eq!(
+            host.status(Path::new(r"C:\")).state,
+            VolumeIndexState::NotBuilt,
+            "被取消的卷不能永远停在「建立中」"
+        );
     }
 
     /// 正在建索引时再点「重建索引」不排队：两次整卷扫描叠在一起只会让用户等两遍。

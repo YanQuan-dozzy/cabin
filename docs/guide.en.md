@@ -91,7 +91,7 @@ Press `Ctrl+F`, `F3`, or `Ctrl+E` to focus the search box. Starting from a norma
 ### Content search and indexes
 
 - Content search queries the Windows Search index first. When the index is unavailable, the folder is outside the index, or there are no hits, it falls back to a local text scan (UTF-8 and UTF-16 with BOM; GBK is tried for non-UTF-8 files on Chinese systems; binaries and files over 8 MB are skipped). The fallback runs under file-count, byte, and time budgets adjustable in Settings (Low / Standard / High); when a budget is hit, the status bar notes that results may be incomplete.
-- Whole-drive name searches use background-built NTFS volume indexes from the second search onward. The first search and volumes without a ready index walk directories. Settings → Search → Search index shows each volume’s state and last build time and can rebuild indexes (cancellable; new searches take priority).
+- Whole-drive name searches start building NTFS volume indexes in the background while the first search is still walking; each volume switches to its index as soon as it is ready, while volumes that are not ready keep walking directories. Index building yields to searches and resumes from its saved progress, so it is not lost. Settings → Search → Search index shows each volume’s state and last build time and can rebuild indexes (cancellable; a cancelled rebuild does not resume automatically).
 - Indexes skip development folders such as `node_modules`, `target`, `.git`, and `__pycache__`; searches there fall back to directory walks.
 
 ## 7. Menus and shell integration
