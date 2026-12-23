@@ -1,166 +1,152 @@
+<h1 align="center">
+  <img src="docs/images/cabin-banner.svg" width="100%" alt="Cabin · Windows 文件管理器" />
+</h1>
+
 <div align="center">
 
-# Cabin
+**在 Windows 10 上用标签页，在 Windows 11 上用回经典功能区。**
 
-**与 Windows 原生资源管理器对齐的 Rust 文件管理器**
+Cabin 是用 Rust 和 WinUI 3 构建的 Windows 文件管理器，支持系统右键菜单和已安装的 Shell 扩展。
 
-为 Windows 10 与 Windows 11 而生的双观感文件管理器：原生布局、原生交互、原生细节，同一套代码实现。
+**[下载 Cabin](https://github.com/YanQuan-dozzy/cabin/releases/latest)**　·　[快速开始](#快速开始)　·　[使用指南](docs/guide.md)　·　[从源码构建](#从源码构建)　·　[English](README.en.md)
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
-![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20x64-0078D4?style=flat-square&logo=windows&logoColor=white)
-![Rust](https://img.shields.io/badge/Rust-1.95%2B-orange?style=flat-square&logo=rust&logoColor=white)
+[![GitHub Release](https://img.shields.io/github/v/release/YanQuan-dozzy/cabin?label=release&color=1669C1)](https://github.com/YanQuan-dozzy/cabin/releases)
 [![CI](https://github.com/YanQuan-dozzy/cabin/actions/workflows/core.yml/badge.svg?branch=main)](https://github.com/YanQuan-dozzy/cabin/actions/workflows/core.yml)
-![Status](https://img.shields.io/badge/status-early%20preview-f59e0b?style=flat-square)
-
-[使用指南](docs/guide.md) · [开发文档](docs/development.md) · [English](README.en.md)
+[![Rust 1.95+](https://img.shields.io/badge/Rust-1.95%2B-B9501F?logo=rust&logoColor=white)](Cargo.toml)
+[![MIT 许可证](https://img.shields.io/badge/license-MIT-197565)](LICENSE)
 
 </div>
 
----
+![Windows 11 观感下的 Cabin，使用标签页、命令栏和大图标浏览项目资料](docs/images/cabin-win11.png)
 
-## 为什么是 Cabin
+<p align="center"><sub>Windows 11 观感 · 标签页、命令栏与大图标</sub></p>
 
-- **原生优先，而非仿制**。直接使用 Windows Shell 命名空间、文件操作、系统菜单与已安装的扩展；布局、图标、列宽与交互逐项向资源管理器看齐。
-- **一套代码，两种观感**。Windows 11 与 Windows 10 各有一整套布局与控件样式，可跟随系统或即时切换；共享同一份状态模型与业务语义。
-- **Rust 内核，自包含发布**。UI 层（Reactor / WinUI 3）、平台无关核心、STA Shell 线程职责分明；产物自带运行时，解压即用。
+<details>
+<summary><strong>查看同一文件夹的 Windows 10 观感</strong> · 经典功能区与详细信息视图</summary>
 
-## 界面预览
+![Windows 10 观感下的 Cabin，展开功能区并按列显示项目资料](docs/images/cabin-win10.png)
 
-<p align="center">
-  <img src="docs/images/cabin-win11.png" width="49%" alt="Cabin · Windows 11 观感（大图标视图）" />
-  &nbsp;
-  <img src="docs/images/cabin-win10.png" width="49%" alt="Cabin · Windows 10 观感（详细信息与功能区）" />
-</p>
-<p align="center">
-  <sub>Windows 11 观感 · 大图标与缩略图</sub>
-  &nbsp;&nbsp;&nbsp;&nbsp;
-  <sub>Windows 10 观感 · 详细信息与功能区</sub>
-</p>
+两张截图都来自同一台 Windows 10 设备，展示了 Cabin 的两种外观风格。[截图说明](docs/images/README.md)
 
-## 核心能力
-
-| 领域 | 能力 |
-|---|---|
-| **浏览与导航** | 标签页（Win11 观感）、多窗口、后退 / 前进历史；地址栏补全（`~`、UNC、裸程序名）；快速访问、此电脑、库、网络、回收站、图库与 Linux（WSL）节点 |
-| **视图与窗格** | 8 种视图（超大图标 → 内容）；排序、分组、叠加筛选、自定义列；按文件夹记忆视图与列布局；预览窗格、详细信息窗格；`Ctrl` + 滚轮缩放视图 |
-| **文件操作** | 复制、移动、回收站、撤销 / 重做；串行操作队列与进度卡片；批量重命名（字面量 + 正则）；ZIP / 7z / TAR 压缩与解压；拖放、右键拖放、拖出 |
-| **搜索** | 当前目录递归搜索与全盘搜索；`ext:` / `size:` / `date:` / `empty:` / `regex:` 等查询语法；内置 Thompson NFA 正则引擎；正文搜索与本地扫描回退；NTFS 卷索引 |
-| **工具集** | 查找重复文件、文件哈希（CRC32 / MD5 / SHA-1 / SHA-256 / SHA-384 / SHA-512）、NTFS 数据流、活动时间线、命名工作区 |
-| **系统集成** | 自定义右键菜单（Win11 自绘 / Win10 经典）、资源管理器右键菜单（注册表静态动词，可安装 / 更新 / 移除）、打开方式应用列表、任务栏跳转列表、默认终端、系统共享、固定到「开始」菜单 |
-| **外观与语言** | 浅色 / 深色 / 高对比度，跟随系统主题与强调色；中文 / English；90%–130% 四档字号；Win10 上不请求 Mica |
+</details>
 
 ## 快速开始
 
-**环境要求**：Windows 10 22H2（build 19045）或 Windows 11 x64；Rust stable 1.95+、MSVC 工具链与 Windows SDK。
+便携版适用于 **Windows 10 22H2（19045）或 Windows 11 的 x64 设备**。预编译包自带运行时，无需安装 Rust。
 
-不想自行构建的话，可从 [Releases](https://github.com/YanQuan-dozzy/cabin/releases) 下载预编译的便携版 zip 或 MSIX 安装包（MSIX 使用自签名开发证书，安装前需信任随附的 `.cer`）。
+1. 打开[最新发布页](https://github.com/YanQuan-dozzy/cabin/releases/latest)，在 **Assets** 中下载以 `-win-x64.zip` 结尾的便携版。
+2. 解压整个压缩包，双击 `cabin.exe`。请保留同目录的 DLL、`resources.pri` 和语言目录。
+3. 打开 **设置 → 外观风格**，选择「跟随系统」「Windows 11」或「Windows 10」。设置入口位于 Windows 11 风格的命令栏 **…** 菜单或 Windows 10 风格的标题栏。
+
+<details>
+<summary><strong>使用 MSIX 安装</strong> · 证书与安装说明</summary>
+
+从[同一次发布](https://github.com/YanQuan-dozzy/cabin/releases/latest)下载 `.msix` 和配套的 `.cer`。MSIX 使用自签名开发证书。请先核对来源和发布页列出的校验值，确认信任该证书后再按页面说明安装。使用便携版无需导入证书。
+
+</details>
+
+## 搜索速查
+
+按 <kbd>Ctrl</kbd> + <kbd>F</kbd> 开始搜索。在普通目录中，默认搜索**当前文件夹及子文件夹**。从主页开始则搜索**所有磁盘**。用空格组合多个条件。
+
+| 想找什么 | 在搜索框中输入 |
+| --- | --- |
+| 文件名含「合同」但不含「草稿」的 PDF 或 DOCX | `合同 ext:pdf;docx !草稿` |
+| 大于 100 MiB 的 MP4 或 MKV 视频 | `ext:mp4;mkv size:>100m` |
+| 2025 年上半年修改过的 JPG 或 PNG 图片 | `ext:jpg;png date:2025-01..2025-06` |
+| 正文中提到「项目结论」的文件 | `内容:"项目结论"` |
+| 文件名如 `report12.txt` 或 `report305.txt` 的报告 | `regex:^report\d+\.txt$` |
+| 空文件 | `file: empty:` |
+
+[完整搜索语法](docs/guide.md#6-搜索) · [正文搜索与索引](docs/guide.md#正文搜索与索引)
+
+## 整理文件
+
+按 <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>P</kbd> 打开命令面板，输入下列命令名即可找到对应工具。
+
+**批量重命名**　选中同一文件夹中的照片，打开「批量重命名」，勾选「使用正则表达式」。下例中，`$1` 保留照片编号，`$2` 保留原扩展名。执行前可逐行预览。
+
+| 查找 | 替换为 | 预览 |
+| --- | --- | --- |
+| `^IMG_(\d+)\.(jpg\|png)$` | `海边_$1.$2` | `IMG_042.JPG` → `海边_042.JPG` |
+
+**查找重复文件**　选择要扫描的目录。Cabin 会把内容相同的文件分为一组，并建议保留其中一份。勾选要清理的副本后，可将它们一起移入回收站。
+
+**工作区**　用不同标签页打开项目目录、素材和搜索结果，给这组标签取名并保存。恢复工作区时，Cabin 会用保存的标签替换当前窗口的标签，并还原各自的位置、视图、排序和搜索条件。
+
+<details>
+<summary><strong>更多功能</strong> · 浏览、预览、文件操作与系统集成</summary>
+
+| 功能 | 用法 |
+| --- | --- |
+| [浏览与导航](docs/guide.md#3-浏览与导航) | 将标签拖出为独立窗口，在地址栏补全本地路径或网络共享，浏览快速访问、图库、库、回收站和 WSL。 |
+| [视图与窗格](docs/guide.md#4-视图排序与窗格) | 按文件夹记住视图、排序、分组和列布局。支持多列筛选、图片和音视频预览、PDF 翻页与元数据编辑。 |
+| [文件操作](docs/guide.md#5-文件操作) | 在队列中查看或取消复制、移动和删除，拖放文件，压缩或解压 ZIP、7z、TAR，在活动时间线查看可撤销的操作。 |
+| 文件工具 | 计算和比对文件哈希，查看 NTFS 备用数据流，按规则移动文件或修改属性。 |
+| [系统集成](docs/guide.md#7-菜单与系统集成) | 自定义右键菜单，使用系统「打开方式」、默认终端、共享和任务栏跳转列表。 |
+| [外观与语言](docs/guide.md#2-外观主题与语言文字) | 中英文界面，支持浅色、深色、高对比度、系统强调色与四档字号。 |
+
+</details>
+
+<details>
+<summary><strong>常用快捷键</strong> · 在 Cabin 中按 F1 查看完整列表</summary>
+
+| 按键 | 操作 | 按键 | 操作 |
+| --- | --- | --- | --- |
+| `Ctrl+L` / `Alt+D` | 编辑地址栏 | `Ctrl+F` / `F3` / `Ctrl+E` | 聚焦搜索框 |
+| `Alt+↑` | 返回上级目录 | `Alt+←` / `Alt+→` | 后退 / 前进 |
+| `Ctrl+N` | 新窗口 | `Ctrl+Shift+T` | 恢复关闭的标签 |
+| `Ctrl+Shift+1` 至 `Ctrl+Shift+8` | 切换八种视图 | `Ctrl` + 滚轮 | 调整视图 |
+| `F2` | 重命名 | `Alt+Enter` | 属性 |
+| `Ctrl+Z` / `Ctrl+Y` | 撤销 / 重做 | `F5` | 刷新 |
+| `F6` / `Shift+F6` | 切换焦点区域 | `F11` | 切换全屏 |
+
+</details>
+
+## 已知限制
+
+- **外观与系统集成**　Windows 10 上选择 Windows 11 观感时使用纯色背景，不启用 Mica。系统菜单和错误提示跟随 Windows 语言。开启资源管理器右键入口后，在 Windows 11 的「显示更多选项」中可找到 Cabin。
+- **全盘搜索**　首次搜索时逐目录查找，同时为本地 NTFS 卷建立索引。每个卷的索引建好后立即生效。如果新查询打断了索引构建，Cabin 会从上次的进度继续。`node_modules`、`target` 等开发目录默认不入索引。
+- **正文搜索**　优先使用 Windows Search。本地回退扫描有文件数、字节数与时间上限，结果可能不完整。
+- **ARM64**　目前仅做交叉编译和打包检查，尚未在 ARM64 真机上验证。
+
+[更多已知限制](docs/guide.md#9-已知限制摘要) · [反馈问题](https://github.com/YanQuan-dozzy/cabin/issues)
+
+## 从源码构建
+
+准备 Rust stable 1.95+、MSVC 工具链和 Windows SDK，在 PowerShell 中运行以下命令。
 
 ```powershell
 git clone https://github.com/YanQuan-dozzy/cabin.git
 cd cabin
-.\run.ps1              # 构建并启动 debug 版本
-.\run.ps1 -Release     # release 版本
+cargo run -p cabin
 ```
 
-也可以双击 `run.bat`，或直接运行 `cargo run -p cabin`。
+首次构建会下载约 170 MB 的 Windows App SDK 运行时。也可以双击 `run.bat` 启动调试版，或运行 `.\run.ps1 -Release` 构建并启动发布版。两个脚本都会先关闭正在运行的 Cabin 实例。
 
-| 场景 | 命令 |
-|---|---|
-| 本地质量门槛（check / test / clippy） | `.\tools\check.ps1` |
-| 便携版（目录 + zip，解压即用） | `.\tools\portable\package-exe.ps1` |
-| MSIX 安装包 | `.\tools\msix\package.ps1`（加 `-Sign` 生成开发签名） |
+<details>
+<summary><strong>开发与打包</strong> · 代码结构、测试命令和构建产物</summary>
 
-> 首次构建会准备约 170 MB 的 Windows App SDK 运行时（优先 `nuget.azure.cn`，失败回退 `nuget.org`，缓存在 `%LOCALAPPDATA%\windows-reactor-setup\temp`）。产物位于 `target/<profile>/cabin.exe`，同目录的 `Microsoft.*.dll` 与 `resources.pri` 需一并保留。
-
-## 常用快捷键
-
-| 按键 | 作用 | 按键 | 作用 |
-|---|---|---|---|
-| `Ctrl+Shift+P` | 命令面板 | `Ctrl+L` / `Alt+D` | 编辑地址栏 |
-| `Ctrl+F` / `F3` / `Ctrl+E` | 聚焦搜索框 | `F2` | 重命名 |
-| `F1` | 快捷键速查表 | `F5` | 刷新 |
-| `F6` / `Shift+F6` | 区域焦点循环 | `F11` | 全屏切换 |
-| `Ctrl+Shift+1..8` | 切换 8 种视图 | `Ctrl+N` | 新窗口 |
-| `Ctrl+Shift+T` | 恢复关闭的标签 | `Alt+Enter` | 属性 |
-| `Ctrl+Z` / `Ctrl+Y` | 撤销 / 重做 | `Alt+↑` / `←` / `→` | 父目录 / 后退 / 前进 |
-
-## 搜索速查
-
-| 写法 | 含义 |
-|---|---|
-| `ext:pdf;docx` | 按扩展名筛选；`file:` / `folder:` 按种类 |
-| `size:>10m`、`size:1k..2g` | 按大小筛选 |
-| `date:>2024-01`、`date:2024-01..2024-06` | 按修改日期筛选 |
-| `empty:` | 空文件与空目录 |
-| `regex:^report\d+\.txt$` | 文件名正则匹配（内置 NFA 引擎） |
-| `内容:"项目结论"` / `content:"phrase"` | 搜索文件正文 |
-
-完整语法、作用域与限制见[使用指南 § 搜索](docs/guide.md#6-搜索)。
-
-## 文档导航
-
-| 文档 | 中文 | English |
-|---|---|---|
-| 使用指南：功能、入口、搜索语法、限制 | [guide.md](docs/guide.md) | [guide.en.md](docs/guide.en.md) |
-| 开发文档：架构分层、构建测试、CI、约定 | [development.md](docs/development.md) | [development.en.md](docs/development.en.md) |
-| 第三方代码与移植声明 | [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) | — |
-| 开源许可证 | [LICENSE](LICENSE) | — |
-
-## 项目结构
-
-```text
-cabin/
-├── app/                  # 可执行入口、崩溃日志、Manifest 与图标资源
-├── crates/
-│   ├── core/             # 平台无关核心：位置标识、目录项模型、端口 trait、命令与查询
-│   ├── shell-win/        # 唯一 STA Shell 线程：COM 枚举、文件操作、菜单、拖放、剪贴板
-│   ├── fs-win/           # 本地路径快路径与 NTFS 索引底座
-│   ├── thumbs/           # 图标 / 缩略图缓存与 PNG 编码
-│   ├── search/           # 查询解析、打分、内置正则引擎、目录遍历与卷索引查询
-│   ├── dedupe/           # 重复文件三阶段检测
-│   ├── ui-kit/           # 主题探测、设计 token、图标码位与资源翻译
-│   └── ui/               # WinUI 3 视图层（Reactor 组件）
-├── vendor/windows-reactor/   # 已打补丁的 windows-reactor 0.108.0
-├── fixtures/             # 测试素材
-├── packaging/            # MSIX 清单与图像资产
-└── tools/                # 质量门槛、打包与截图工具
-```
-
-## 构建与测试
+[`app`](app) 是程序入口。[`core`](crates/core) 管理平台无关的状态与命令，[`ui`](crates/ui) 和 [`ui-kit`](crates/ui-kit) 负责 WinUI 3 视图与主题。[`shell-win`](crates/shell-win) 对接 Windows Shell，[`fs-win`](crates/fs-win) 处理本地文件系统与 NTFS 索引。搜索、查重和缩略图分别位于 [`search`](crates/search)、[`dedupe`](crates/dedupe) 与 [`thumbs`](crates/thumbs)。
 
 ```powershell
-cargo check -p cabin                              # 快速类型检查
-cargo test --workspace --exclude cabin-shell-win  # 单测
-cargo test -p cabin-shell-win -- --test-threads=1 # Shell 用例串行执行
+cargo check -p cabin
+cargo test --workspace --exclude cabin-shell-win
+cargo test -p cabin-shell-win -- --test-threads=1
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-CI（`.github/workflows/core.yml`）在 Linux 上测试四个纯逻辑 crate，在 Windows 上测试其余工作区；只修改 `docs/**` 或 `*.md` 不会触发 CI。详细说明见[开发文档](docs/development.md)。
+在部分 Windows 10 设备上，并行运行 Shell 测试可能导致崩溃，请保留串行参数。需要特定系统环境的用例见 [CI 配置](.github/workflows/core.yml)。
 
-## 已知限制
+| 产物 | PowerShell 命令 |
+| --- | --- |
+| 便携目录与 ZIP | `.\tools\portable\package-exe.ps1` |
+| MSIX 安装包 | `.\tools\msix\package.ps1`，加 `-Sign` 使用开发证书签名 |
 
-- 仅支持 Windows x64；界面语言为中文与 English，系统绘制的菜单与错误文本跟随 Windows 语言。
-- Windows 10 上不启用 Mica；强制 Win11 观感时使用 Segoe UI 与纯色窗口背景。
-- 资源管理器右键菜单只写入当前用户 `HKCU\Software\Classes` 的静态动词项：Windows 11 新版精简菜单把它收在「显示更多选项」里，要在主菜单直接显示需额外的 `IExplorerCommand` 扩展与 MSIX 注册，当前不提供。
-- 全盘名称索引在后台建立：首次搜索出结果的同时开始建索引，每块盘建好后立即改用索引（被搜索打断会续扫）；`node_modules`、`target` 等开发目录默认不入索引。
-- 正文搜索优先使用 Windows Search 索引；本地回退扫描受文件数、字节数与时长预算限制。
-- 共享、媒体、压缩与系统菜单等能力依赖本机 Windows 版本、已安装组件与 Shell 扩展。
-- 单文件分发请使用 MSIX；便携版必须保留 `cabin.exe` 同目录的运行时 DLL。
+</details>
 
-## 参与贡献
+欢迎提交 [Issue](https://github.com/YanQuan-dozzy/cabin/issues) 和 Pull Request。贡献代码前请阅读[开发文档](docs/development.md)，运行 `.\tools\check.ps1`。涉及用户可见的改动时，请同步更新中英文文档。
 
-欢迎通过 Issue 反馈问题与建议，或提交 Pull Request。提交前请：
+---
 
-1. 阅读[开发文档](docs/development.md)中的架构与代码约定；
-2. 运行 `.\tools\check.ps1` 确认检查通过；
-3. 涉及用户可见行为时同步更新中英文文档（README 与 `docs/guide*.md`、`docs/development*.md`）。
-
-## 许可证
-
-本项目以 [MIT License](LICENSE) 开源。`vendor/windows-reactor/` 与从 ZSDesk 移植的代码遵循各自许可证，详见[第三方代码声明](THIRD_PARTY_NOTICES.md)。
-
-<div align="center">
-
-_原生体验，开放源码。_
-
-</div>
+Cabin 采用 [MIT 许可证](LICENSE)。`windows-reactor` 与移植自 ZSDesk 的代码遵循各自的许可证，详见[第三方代码声明](THIRD_PARTY_NOTICES.md)。

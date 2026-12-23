@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="288" viewBox="0 0 1200 288" role="img" aria-labelledby="title">
+  <title id="title">Cabin · File manager for Windows</title>
+  <defs>
+    <clipPath id="frame"><rect width="1200" height="288" rx="28"/></clipPath>
+    <linearGradient id="sky" x2="1" y2=".25">
+      <stop stop-color="#091b3f"/>
+      <stop offset=".47" stop-color="#0d3985"/>
+      <stop offset="1" stop-color="#1687f1"/>
+    </linearGradient>
+    <radialGradient id="light">
+      <stop stop-color="#76eaff" stop-opacity=".86"/>
+      <stop offset="1" stop-color="#42b8ff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="wave" x1=".36" y1="1" x2=".7" y2="0">
+      <stop stop-color="#0443bb"/>
+      <stop offset=".6" stop-color="#147dfa"/>
+      <stop offset="1" stop-color="#72e3ff"/>
+    </linearGradient>
+    <linearGradient id="fold" x1=".1" y1=".5" x2=".85" y2=".72">
+      <stop stop-color="#142c95"/>
+      <stop offset=".55" stop-color="#0950d3"/>
+      <stop offset="1" stop-color="#1f95ff"/>
+    </linearGradient>
+    <linearGradient id="back" x2=".3" y2="1">
+      <stop stop-color="#ffe795"/>
+      <stop offset=".35" stop-color="#ffac21"/>
+      <stop offset="1" stop-color="#c75905"/>
+    </linearGradient>
+    <linearGradient id="paper" x2=".2" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset="1" stop-color="#b6d7fa"/>
+    </linearGradient>
+    <linearGradient id="cover" x1=".16" x2=".48" y2="1">
+      <stop stop-color="#ffefaa"/>
+      <stop offset=".38" stop-color="#ffdb5c"/>
+      <stop offset="1" stop-color="#ffab1d"/>
+    </linearGradient>
+    <linearGradient id="pocket" x1=".1" x2=".3" y2="1">
+      <stop stop-color="#4dbaff"/>
+      <stop offset=".45" stop-color="#1977e9"/>
+      <stop offset="1" stop-color="#0c49ad"/>
+    </linearGradient>
+    <filter id="shadow" x="-50%" y="-50%" width="200%" height="220%">
+      <feGaussianBlur stdDeviation="14"/>
+    </filter>
+  </defs>
+
+  <g clip-path="url(#frame)">
+    <rect width="1200" height="288" fill="url(#sky)"/>
+    <ellipse cx="882" cy="86" rx="450" ry="310" fill="url(#light)"/>
+    <path d="M338 310C663 280 564 -38 1150 -64H1220V310Z" fill="url(#wave)" opacity=".45"/>
+    <path d="M448 310C712 252 663 31 961 1C1070 -10 1142 6 1220 -48V310Z" fill="url(#wave)"/>
+    <path d="M491 306C752 218 723 61 974 47C1082 41 1152 70 1220 -2V310Z" fill="url(#fold)"/>
+    <path d="M544 303C817 148 840 317 1220 48V312Z" fill="url(#wave)"/>
+    <path d="M687 314C918 222 1046 292 1220 134V312Z" fill="url(#fold)"/>
+    <g fill="none" stroke="#b8eeff" stroke-width="1.5" opacity=".36">
+      <path d="M448 310C712 252 663 31 961 1C1070 -10 1142 6 1220 -48"/>
+      <path d="M544 303C817 148 840 317 1220 48"/>
+    </g>
+
+    <g fill="#fff" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
+      <text x="76" y="158" font-size="124" font-weight="700" letter-spacing="-5">Cabin</text>
+      <text x="84" y="215" font-size="27" letter-spacing=".7" fill="#d1e7ff">File manager for Windows</text>
+    </g>
+
+    <g transform="translate(863 158) rotate(-8)">
+      <rect x="-121" y="-48" width="248" height="166" rx="24" fill="#021751" opacity=".5" filter="url(#shadow)"/>
+      <path d="M-130 -79Q-130 -94 -114 -94H-52C-35 -94 -34 -74 -17 -74H98Q114 -74 114 -58V69Q114 86 97 86H-112Q-130 86 -130 68Z" fill="url(#back)" stroke="#ffdc6a" stroke-width="2"/>
+
+      <g transform="translate(-91 -111) rotate(-6 64 80)">
+        <rect width="132" height="148" rx="10" fill="url(#paper)"/>
+        <path d="M18 22H72M18 38H106M18 54H90" fill="none" stroke="#89b7f2" stroke-linecap="round" stroke-width="6"/>
+      </g>
+      <g transform="translate(-9 -103) rotate(20 68 60)">
+        <rect width="134" height="122" rx="10" fill="#fff"/>
+        <rect x="8" y="8" width="118" height="97" rx="5" fill="#76d8ff"/>
+        <circle cx="93" cy="29" r="11" fill="#fff2a7"/>
+        <path d="M8 77L49 28L111 99H8Z" fill="#3891f5"/>
+        <path d="M8 94L77 45L97 59L126 39V100H8Z" fill="#255bce"/>
+      </g>
+
+      <path d="M-130 66L-119 -31Q-117 -47 -101 -47H-32C-15 -47 -11 -60 6 -60H119Q137 -60 134 -42L120 70Q118 88 99 88H-111Q-131 88 -130 66Z" fill="url(#cover)" stroke="#ffdc70" stroke-width="2"/>
+      <path d="M-118 -34Q-115 -47 -101 -47H-32C-15 -47 -11 -60 6 -60H119Q133 -60 134 -49" fill="none" stroke="#fff6c1" stroke-width="3"/>
+      <g transform="translate(-91 26) skewX(-7)">
+        <rect y="2" width="180" height="60" rx="13" fill="#bf6608" opacity=".45"/>
+        <rect width="180" height="60" rx="13" fill="url(#pocket)"/>
+        <path d="M13 5H167" stroke="#b2e6ff" stroke-width="3" stroke-linecap="round" opacity=".8"/>
+      </g>
+    </g>
+  </g>
+</svg>
