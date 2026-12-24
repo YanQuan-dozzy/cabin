@@ -450,7 +450,7 @@ impl ExplorerView {
             return;
         }
 
-        // 撤销删除撞上同名项：替换（删掉占位项再还原）/ 跳过（只还原不冲突的）/ 取消。
+        // 撤销 / 重做撞上同名项：替换（删掉占位项再继续）/ 跳过（只处理不冲突的）/ 取消。
         if matches!(
             self.dialog.as_ref().map(|dialog| &dialog.kind),
             Some(DialogKind::RestoreConflict { .. })
@@ -462,40 +462,60 @@ impl ExplorerView {
                 action,
                 conflicts,
                 total,
+                redo,
             } = dialog.kind
             else {
                 return;
             };
             match result {
                 ContentDialogResult::Primary => {
-                    // 动作还在撤销栈顶（弹框期间没动它），这里才真正取走。
-                    let action = self.core.take_undo().unwrap_or(action);
-                    self.replace_and_restore(action, conflicts, context);
+                    // 动作还在原栈顶（弹框期间没动它），这里才真正取走。
+                    let action = if redo {
+                        self.core.take_redo().unwrap_or_else(|| action.clone())
+                    } else {
+                        self.core.take_undo().unwrap_or_else(|| action.clone())
+                    };
+                    self.replace_and_replay(action, conflicts, redo, context);
                 }
                 ContentDialogResult::Secondary => {
-                    let action = self.core.take_undo().unwrap_or(action);
-                    let remaining = restore_remaining(&action, &conflicts);
-                    let restored = match &remaining {
-                        UndoAction::Delete { items } => items.len(),
-                        _ => 0,
+                    let action = if redo {
+                        self.core.take_redo().unwrap_or_else(|| action.clone())
+                    } else {
+                        self.core.take_undo().unwrap_or_else(|| action.clone())
                     };
-                    if restored == 0 {
-                        // 一项都没还原：这次撤销等于没发生，动作回到栈里等用户下次决定。
-                        self.core.restore_undo(action);
-                        self.notice = Some(tr_args("已跳过 {count} 个同名项目，没有可还原的项", &[("count", &total.to_string())]));
+                    let remaining = without_conflicts(&action, &conflicts);
+                    let kept = replay_count(&remaining);
+                    if kept == 0 {
+                        // 一项都没处理：这次撤销 / 重做等于没发生，动作回到原栈等用户下次决定。
+                        if redo {
+                            self.core.restore_redo(action);
+                        } else {
+                            self.core.restore_undo(action);
+                        }
+                        self.notice = Some(tr_args("已跳过 {count} 个同名项目，没有可处理的项", &[("count", &total.to_string())]));
                         return;
                     }
-                    // 重做只能覆盖真正还原的那几项（被跳过的路径上是用户自己的文件）。
-                    self.core.adjust_redo(remaining.clone());
+                    // 另一侧的历史只能记真正处理过的那几项（被跳过的路径上是用户自己的文件）。
+                    if redo {
+                        self.core.finish_partial_replay(&action, true, Some(remaining.clone()), None);
+                    } else {
+                        self.core.adjust_redo(remaining.clone());
+                    }
                     let description = remaining.description();
-                    self.run_undo(remaining, context);
-                    // 覆盖 `run_undo` 写的通用提示：这里还要说清跳过了几个。
+                    let skipped = total.saturating_sub(kept).to_string();
+                    if redo {
+                        self.run_redo(remaining, context);
+                    } else {
+                        self.run_undo(remaining, context);
+                    }
+                    // 覆盖 `run_undo` / `run_redo` 写的通用提示：这里还要说清跳过了几个。
                     self.pending_notice = Some(tr_args(
-                        "已跳过 {count} 个同名项目，已撤销：{description}",
-                        &[
-                            ("count", &(total - restored).to_string()),
-                            ("description", &description),
-                        ],
+                        if redo {
+                            "已跳过 {count} 个同名项目，已重做：{description}"
+                        } else {
+                            "已跳过 {count} 个同名项目，已撤销：{description}"
+                        },
+                        &[("count", &skipped), ("description", &description)],
                     ));
                 }
                 // 「取消」：动作一直在栈里，什么都不用做。

@@ -205,17 +205,14 @@ impl ExplorerView {
             return;
         }
         // 原位置已被占用：Shell 会在 `FOF_NOCONFIRMATION` 下直接覆盖，这里必须先问。
-        let conflicts = delete_restore_conflicts(&candidate);
+        let conflicts = replay_conflicts(&candidate, false);
         if !conflicts.is_empty() {
-            let total = match &candidate {
-                UndoAction::Delete { items } => items.len(),
-                _ => 0,
-            };
             self.dialog = Some(DialogState {
                 kind: DialogKind::RestoreConflict {
+                    total: replay_count(&candidate),
                     action: candidate,
                     conflicts,
-                    total,
+                    redo: false,
                 },
                 draft: String::new(),
             });
@@ -272,23 +269,33 @@ impl ExplorerView {
         self.enqueue_file_op(title, work, context);
     }
 
-    /// 撤销删除时用户选了「替换」：先把占位的同名项删进回收站，再从回收站还原。
+    /// 撤销 / 重做时用户选了「替换」：先把占位的同名项删进回收站，再继续。
     ///
-    /// 两步都在一个后台任务里连着做：中间态（占位项已删、原项还没还原）不该让 UI
+    /// 两步都在一个后台任务里连着做：中间态（占位项已删、原项还没落位）不该让 UI
     /// 刷新一次，否则用户会看到文件凭空消失一下。
-    pub(in crate::explorer) fn replace_and_restore(
+    pub(in crate::explorer) fn replace_and_replay(
         &mut self,
         action: UndoAction,
         conflicts: Vec<PathBuf>,
+        redo: bool,
         context: &ComponentContext<Self>,
     ) {
         let Some(host) = self.shell.clone() else {
-            self.core.restore_undo(action);
-            self.notice = Some(tr("Shell 线程不可用，无法撤销").to_string());
+            if redo {
+                self.core.restore_redo(action);
+                self.notice = Some(tr("Shell 线程不可用，无法重做").to_string());
+            } else {
+                self.core.restore_undo(action);
+                self.notice = Some(tr("Shell 线程不可用，无法撤销").to_string());
+            }
             return;
         };
         let description = action.description();
-        let restore = inverse_op(&action);
+        let replay = if redo {
+            forward_op(&action)
+        } else {
+            inverse_op(&action)
+        };
         let remove = FileOp::Delete {
             items: conflicts
                 .iter()
@@ -296,13 +303,17 @@ impl ExplorerView {
                 .collect(),
             permanent: false,
         };
-        self.pending_notice = Some(tr_args("已撤销：{description}", &[("description", &description.to_string())]));
+        self.pending_notice = Some(if redo {
+            tr_args("已重做：{description}", &[("description", &description.to_string())])
+        } else {
+            tr_args("已撤销：{description}", &[("description", &description.to_string())])
+        });
         let owner = self.hwnd;
         context.spawn_background(move |_| {
-            // 占位项删不掉（被占用 / 无权限）就别继续还原，否则 Shell 仍会覆盖它。
+            // 占位项删不掉（被占用 / 无权限）就别继续，否则 Shell 仍会覆盖它。
             match host
                 .operate_with_owner(owner, remove)
-                .and_then(|_| host.operate_with_owner(owner, restore))
+                .and_then(|_| host.operate_with_owner(owner, replay))
             {
                 Ok(_) => Msg::OpDone {
                     refresh: true,
@@ -312,8 +323,8 @@ impl ExplorerView {
                 },
                 Err(error) => Msg::UndoFailed {
                     action,
-                    redo: false,
-                    message: file_operation_notice("撤销", &error),
+                    redo,
+                    message: file_operation_notice(if redo { "重做" } else { "撤销" }, &error),
                 },
             }
         });
@@ -326,10 +337,39 @@ impl ExplorerView {
         if self.batch_rename_running || self.shortcut_replay_running {
             return;
         }
-        let Some(action) = self.core.take_redo() else {
+        // 与撤销同理：先看一眼再取，冲突确认期间动作不能离开栈。
+        let Some(candidate) = self.core.peek_redo().cloned() else {
             self.notice = Some(tr("没有可重做的操作").to_string());
             return;
         };
+        if self.shell.is_none() {
+            self.notice = Some(tr("Shell 线程不可用，无法重做").to_string());
+            return;
+        }
+        // 目标目录已被占用：`FOF_NOCONFIRMATION` 下 Shell 会直接覆盖，必须先问。
+        let conflicts = replay_conflicts(&candidate, true);
+        if !conflicts.is_empty() {
+            self.dialog = Some(DialogState {
+                kind: DialogKind::RestoreConflict {
+                    total: replay_count(&candidate),
+                    action: candidate,
+                    conflicts,
+                    redo: true,
+                },
+                draft: String::new(),
+            });
+            return;
+        }
+        let action = self.core.take_redo().unwrap_or(candidate);
+        self.run_redo(action, context);
+    }
+
+    /// 真正执行一条重做动作（动作已经从重做栈取出）。
+    pub(in crate::explorer) fn run_redo(
+        &mut self,
+        action: UndoAction,
+        context: &ComponentContext<Self>,
+    ) {
         let Some(host) = self.shell.clone() else {
             self.core.restore_redo(action);
             self.notice = Some(tr("Shell 线程不可用，无法重做").to_string());

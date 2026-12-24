@@ -839,7 +839,10 @@ impl ExplorerView {
         }
 
         if let DialogKind::RestoreConflict {
-            conflicts, total, ..
+            action,
+            conflicts,
+            total,
+            redo,
         } = &dialog.kind
         {
             // 与同名冲突一样只列前几个：路径很长，列全了对话框会被撑出屏幕。
@@ -849,16 +852,47 @@ impl ExplorerView {
                 .map(|path| path.display().to_string())
                 .collect();
             let more = conflicts.len().saturating_sub(shown.len());
-            let mut body = tr_fill(
-                "原位置已有 {} 个同名项目：\n{}\n\n「替换」会把这些同名项删进回收站，\
-                 再还原原来的 {} 个项目；「跳过」只还原不冲突的 {} 个。",
-                &[
-                    &conflicts.len().to_string(),
-                    &shown.join("\n"),
-                    &total.to_string(),
-                    &total.saturating_sub(conflicts.len()).to_string(),
-                ],
-            );
+            let count = conflicts.len().to_string();
+            let total_text = total.to_string();
+            let rest = total.saturating_sub(conflicts.len()).to_string();
+            let files = shown.join("\n");
+            // 三种来源的标题与正文不同：撤销删除说「还原」，撤销移动说「移回原处」，
+            // 重做移动 / 复制说「移动」/「复制」，位置也分成原位置与目标位置。
+            let (title, body) = match (action, *redo) {
+                (UndoAction::Move { .. }, false) => (
+                    tr("撤销移动"),
+                    tr_fill(
+                        "原位置已有 {} 个同名项目：\n{}\n\n「替换」会把这些同名项删进回收站，\
+                         再把原来的 {} 个项目移回原处；「跳过」只移回不冲突的 {} 个。",
+                        &[&count, &files, &total_text, &rest],
+                    ),
+                ),
+                (UndoAction::Move { .. }, true) => (
+                    tr("重做移动"),
+                    tr_fill(
+                        "目标位置已有 {} 个同名项目：\n{}\n\n「替换」会把这些同名项删进回收站，\
+                         再移动原来的 {} 个项目；「跳过」只移动不冲突的 {} 个。",
+                        &[&count, &files, &total_text, &rest],
+                    ),
+                ),
+                (UndoAction::Copy { .. }, _) => (
+                    tr("重做复制"),
+                    tr_fill(
+                        "目标位置已有 {} 个同名项目：\n{}\n\n「替换」会把这些同名项删进回收站，\
+                         再复制原来的 {} 个项目；「跳过」只复制不冲突的 {} 个。",
+                        &[&count, &files, &total_text, &rest],
+                    ),
+                ),
+                _ => (
+                    tr("撤销删除"),
+                    tr_fill(
+                        "原位置已有 {} 个同名项目：\n{}\n\n「替换」会把这些同名项删进回收站，\
+                         再还原原来的 {} 个项目；「跳过」只还原不冲突的 {} 个。",
+                        &[&count, &files, &total_text, &rest],
+                    ),
+                ),
+            };
+            let mut body = body;
             if more > 0 {
                 body.push_str(&format!(
                     "\n{}",
@@ -867,7 +901,7 @@ impl ExplorerView {
             }
             return Some(
                 panel(message(body))
-                    .title(tr("撤销删除"))
+                    .title(title)
                     .primary_button_text(tr("替换"))
                     .secondary_button_text(tr("跳过"))
                     .close_button_text(tr("取消"))

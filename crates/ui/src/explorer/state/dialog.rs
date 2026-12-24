@@ -79,19 +79,21 @@ pub(in crate::explorer) enum DialogKind {
         draft: MapDriveDraft,
         drive_text: String,
     },
-    /// 撤销「删除到回收站」时，原位置已经有同名项。
+    /// 撤销 / 重做会覆盖已有同名项。
     ///
-    /// 不能照原样还原：`IFileOperation` 带 `FOF_NOCONFIRMATION` 会直接覆盖，
-    /// 用户新建的同名文件就没了。这里先问一句：
-    /// 「替换」把占位项删进回收站再还原，「跳过」只还原不冲突的项。
+    /// 覆盖的三种来源：撤销删除（原位置又被占住）、撤销移动（移回的地方有新同名项）、
+    /// 重做移动 / 复制（目标目录里有新同名项）。都不能照原样执行：
+    /// `IFileOperation` 带 `FOF_NOCONFIRMATION` 会直接覆盖，用户的新文件就没了。
+    /// 这里先问一句：「替换」把占位项删进回收站再继续，「跳过」只处理不冲突的项。
     ///
-    /// `action` 在弹框期间已经从撤销栈取出（放在对话框里），取消时由
-    /// `restore_undo` 原样放回去。
+    /// `action` 在弹框期间仍在原栈顶（取消时什么都不用做），确认后才取走。
     RestoreConflict {
         action: UndoAction,
         conflicts: Vec<PathBuf>,
-        /// 一次撤销里总共要还原多少项（决定「跳过」之后还剩几项）。
+        /// 一次撤销 / 重做里总共处理多少项（决定「跳过」之后还剩几项）。
         total: usize,
+        /// 这次是重做：动作从重做栈取，执行 `forward_op`。
+        redo: bool,
     },
     /// 批量重命名 / 规则批处理。草稿装箱的理由同 `Settings`：字段太多。
     BatchRename {

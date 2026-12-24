@@ -2390,7 +2390,7 @@ fn delete_undo_requires_local_paths() {
 
 /// 撤销删除前必须发现"原位置已被占用"：否则 Shell 会静默覆盖同名文件。
 #[test]
-fn delete_restore_conflicts_list_occupied_paths() {
+fn replay_conflicts_list_occupied_paths() {
     let dir = std::env::temp_dir().join(format!("cabin-undo-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("临时目录应能创建");
     let file = dir.join("occupied.txt");
@@ -2399,16 +2399,56 @@ fn delete_restore_conflicts_list_occupied_paths() {
     let conflict = UndoAction::Delete {
         items: vec![file.clone(), dir.join("gone.txt")],
     };
-    assert_eq!(delete_restore_conflicts(&conflict), vec![file.clone()]);
+    assert_eq!(replay_conflicts(&conflict, false), vec![file.clone()]);
 
     let clear = UndoAction::Delete {
         items: vec![dir.join("gone.txt")],
     };
-    assert!(delete_restore_conflicts(&clear).is_empty());
+    assert!(replay_conflicts(&clear, false).is_empty());
     // 其它动作不受这条检查影响。
-    assert!(delete_restore_conflicts(&UndoAction::Delete { items: vec![] }).is_empty());
+    assert!(replay_conflicts(&UndoAction::Delete { items: vec![] }, false).is_empty());
 
     std::fs::remove_dir_all(&dir).expect("临时目录应能清理");
+}
+
+/// issue #2：撤销移动、重做移动 / 复制同样会静默覆盖同名项，必须先查目标位置。
+#[test]
+fn replay_conflicts_cover_moves_and_copies() {
+    let dir = std::env::temp_dir().join(format!("cabin-undo-replay-{}", std::process::id()));
+    let from = dir.join("from");
+    let to = dir.join("to");
+    std::fs::create_dir_all(&from).expect("临时目录应能创建");
+    std::fs::create_dir_all(&to).expect("临时目录应能创建");
+    let name = "note.txt".to_string();
+    let moved = UndoAction::Move {
+        from: from.clone(),
+        to: to.clone(),
+        names: vec![name.clone()],
+    };
+    let copied = UndoAction::Copy {
+        from: from.clone(),
+        to: to.clone(),
+        names: vec![name.clone()],
+    };
+
+    // 什么都没占：撤销移动、重做移动 / 复制都不该拦。
+    assert!(replay_conflicts(&moved, false).is_empty());
+    assert!(replay_conflicts(&moved, true).is_empty());
+    assert!(replay_conflicts(&copied, true).is_empty());
+
+    // 原位置又被占住：撤销移动要问（移回会把新文件冲掉）。
+    std::fs::write(from.join(&name), b"newer").expect("临时文件应能写入");
+    assert_eq!(replay_conflicts(&moved, false), vec![from.join(&name)]);
+
+    // 目标位置已有同名项：重做移动 / 复制都要问。
+    std::fs::write(to.join(&name), b"newer").expect("临时文件应能写入");
+    assert_eq!(replay_conflicts(&moved, true), vec![to.join(&name)]);
+    assert_eq!(replay_conflicts(&copied, true), vec![to.join(&name)]);
+    // 撤销复制是删副本，不存在覆盖。
+    assert!(replay_conflicts(&copied, false).is_empty());
+
+    // 清理失败不算测试失败：刚写的临时文件可能还被外部句柄（病毒扫描）占着。
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// 「跳过」时只还原不冲突的项；重做记录也必须跟着收窄，否则 `Ctrl+Y` 会去删
@@ -2420,7 +2460,7 @@ fn skipping_conflicts_narrows_the_undo_action() {
         items: vec![occupied.clone(), PathBuf::from("C:/a/free.txt")],
     };
 
-    let remaining = restore_remaining(&action, std::slice::from_ref(&occupied));
+    let remaining = without_conflicts(&action, std::slice::from_ref(&occupied));
     assert_eq!(
         remaining,
         UndoAction::Delete {
@@ -2429,8 +2469,56 @@ fn skipping_conflicts_narrows_the_undo_action() {
     );
 
     // 全冲突时没有可还原的项，交给调用方把动作放回栈里。
-    let none = restore_remaining(&action, &[occupied, PathBuf::from("C:/a/free.txt")]);
+    let none = without_conflicts(&action, &[occupied, PathBuf::from("C:/a/free.txt")]);
     assert_eq!(none, UndoAction::Delete { items: vec![] });
+}
+
+/// 「跳过」对移动 / 复制同样按名字收窄：撤销查 `from`，重做查 `to`。
+#[test]
+fn skipping_conflicts_narrows_a_move_and_a_copy() {
+    let from = PathBuf::from("C:/a");
+    let to = PathBuf::from("C:/b");
+    let names = vec!["occupied.txt".to_string(), "free.txt".to_string()];
+    let expected = vec!["free.txt".to_string()];
+
+    let moved = UndoAction::Move {
+        from: from.clone(),
+        to: to.clone(),
+        names: names.clone(),
+    };
+    assert_eq!(
+        without_conflicts(&moved, &[from.join("occupied.txt")]),
+        UndoAction::Move {
+            from: from.clone(),
+            to: to.clone(),
+            names: expected.clone(),
+        },
+        "撤销移动的冲突在原目录"
+    );
+    assert_eq!(
+        without_conflicts(&moved, &[to.join("occupied.txt")]),
+        UndoAction::Move {
+            from: from.clone(),
+            to: to.clone(),
+            names: expected.clone(),
+        },
+        "重做移动的冲突在目标目录"
+    );
+
+    let copied = UndoAction::Copy {
+        from: from.clone(),
+        to: to.clone(),
+        names,
+    };
+    assert_eq!(
+        without_conflicts(&copied, &[to.join("occupied.txt")]),
+        UndoAction::Copy {
+            from,
+            to,
+            names: expected,
+        },
+        "重做复制的冲突在目标目录"
+    );
 }
 
 /// 「保留两者」时 Shell 会把副本改名成 `名字 (2).ext`：撤销记录必须换成实际名字，

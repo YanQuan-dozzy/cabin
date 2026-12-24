@@ -25,6 +25,14 @@ impl AppCore {
         self.undo.peek()
     }
 
+    /// 下一条待重做操作（不取走）。
+    ///
+    /// 与 `peek_undo` 同一个理由：重做移动 / 复制时目标位置可能已被占用，
+    /// 得先问用户，问之前不能让动作离开栈。
+    pub fn peek_redo(&self) -> Option<&UndoAction> {
+        self.undo.peek_redo()
+    }
+
     /// 替换重做栈顶（撤销删除时选了「跳过」，只还原了一部分）。
     pub fn adjust_redo(&mut self, action: UndoAction) -> bool {
         self.undo.adjust_redo(action)

@@ -290,17 +290,45 @@ fn is_disk_path(path: &Path) -> bool {
     )
 }
 
-/// 撤销删除前检查原位置是否已被占用。
+/// 撤销 / 重做前检查会被 Shell 静默覆盖的目标项。
 ///
 /// 为什么必须挡：`IFileOperation` 带 `FOF_NOCONFIRMATION` 且没有 `FOF_RENAMEONCOLLISION`
-/// 时默认**覆盖**——直接还原会把用户新建的同名文件冲掉。
+/// 时默认**覆盖**——撤销删除会冲掉用户新建的同名文件，撤销移动会把文件移回时压在
+/// 原目录里新的同名项目上，重做移动 / 复制也会压在目标目录里的同名项目上。
 /// 有冲突时由 UI 弹「替换 / 跳过」确认框（`DialogKind::RestoreConflict`），
 /// 这里只负责把冲突项找出来。
-pub(super) fn delete_restore_conflicts(action: &UndoAction) -> Vec<PathBuf> {
-    let UndoAction::Delete { items } = action else {
-        return Vec::new();
-    };
-    items.iter().filter(|path| path.exists()).cloned().collect()
+///
+/// `redo` 为真表示这次是重做（把动作原样再做一遍），冲突落在目标目录（`to`）；
+/// 撤销时相反：删除看原路径，移动看 `from`——文件要移回的就是那里。
+pub(super) fn replay_conflicts(action: &UndoAction, redo: bool) -> Vec<PathBuf> {
+    match (action, redo) {
+        (UndoAction::Delete { items }, false) => {
+            items.iter().filter(|path| path.exists()).cloned().collect()
+        }
+        (UndoAction::Move { from, names, .. }, false) => occupied_in(from, names),
+        (UndoAction::Move { to, names, .. } | UndoAction::Copy { to, names, .. }, true) => {
+            occupied_in(to, names)
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// `dir` 下这些名字里已经被占用的完整路径。
+fn occupied_in(dir: &Path, names: &[String]) -> Vec<PathBuf> {
+    names
+        .iter()
+        .map(|name| dir.join(name))
+        .filter(|path| path.exists())
+        .collect()
+}
+
+/// 一条动作涉及多少项：冲突框里的「总数」，决定「跳过」之后还剩几项。
+pub(super) fn replay_count(action: &UndoAction) -> usize {
+    match action {
+        UndoAction::Delete { items } => items.len(),
+        UndoAction::Move { names, .. } | UndoAction::Copy { names, .. } => names.len(),
+        _ => 0,
+    }
 }
 
 /// 撤销复制 / 移动时要删掉的名字：默认就是源名，但「保留两者」会让 Shell 改名
@@ -429,21 +457,44 @@ pub(super) fn reconcile_undo(
     Some(with_names(&action, names))
 }
 
-/// 撤销删除时选了「跳过」：把冲突项从动作里摘掉，只还原剩下的。
+/// 撤销 / 重做时选了「跳过」：把冲突项从动作里摘掉，只处理剩下的。
 ///
-/// 返回值同时用于执行与重做记录——重做如果沿用原动作，会去删那些**从未被还原**
-/// 的路径（那里放的是用户自己的同名文件）。
-pub(super) fn restore_remaining(action: &UndoAction, conflicts: &[PathBuf]) -> UndoAction {
-    let UndoAction::Delete { items } = action else {
-        return action.clone();
-    };
-    UndoAction::Delete {
-        items: items
-            .iter()
-            .filter(|path| !conflicts.contains(path))
-            .cloned()
-            .collect(),
+/// 返回值同时用于执行与另一侧的历史记录——沿用原动作会去碰那些**从未被处理**的路径
+/// （那里放的是用户自己的同名文件）。
+pub(super) fn without_conflicts(action: &UndoAction, conflicts: &[PathBuf]) -> UndoAction {
+    match action {
+        UndoAction::Delete { items } => UndoAction::Delete {
+            items: items
+                .iter()
+                .filter(|path| !conflicts.contains(path))
+                .cloned()
+                .collect(),
+        },
+        UndoAction::Move { from, to, names } => UndoAction::Move {
+            from: from.clone(),
+            to: to.clone(),
+            names: kept_names(from, to, names, conflicts),
+        },
+        UndoAction::Copy { from, to, names } => UndoAction::Copy {
+            from: from.clone(),
+            to: to.clone(),
+            names: kept_names(from, to, names, conflicts),
+        },
+        other => other.clone(),
     }
+}
+
+/// 名字两端都对一遍：撤销查 `from`，重做查 `to`，同一个动作只可能在一端有冲突。
+fn kept_names(from: &Path, to: &Path, names: &[String], conflicts: &[PathBuf]) -> Vec<String> {
+    names
+        .iter()
+        .filter(|name| {
+            !conflicts.iter().any(|path| {
+                same_path(path, &from.join(name.as_str())) || same_path(path, &to.join(name.as_str()))
+            })
+        })
+        .cloned()
+        .collect()
 }
 
 /// 粘贴操作的撤销记录。虚拟位置或拿不到文件名时返回 `None`——宁可不记，
