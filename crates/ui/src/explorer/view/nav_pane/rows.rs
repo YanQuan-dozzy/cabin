@@ -154,6 +154,7 @@ impl ExplorerView {
         let toggle = if expandable { chevron } else { None };
         let home = icon_key == HOME_KEY;
         let gallery = icon_key == GALLERY_KEY;
+        let network = icon_key == NETWORK_KEY;
         // 「Linux」节点有路径（能选中、能导航），但子项来自发行版快照而不是惰性目录枚举，
         // 展开 / 折叠必须发 `NavToggleWsl`，走 `NavToggle(path)` 会去读一个读不了的目录。
         let wsl = icon_key == LINUX_KEY;
@@ -205,12 +206,16 @@ impl ExplorerView {
             }
             None => match namespace.clone() {
                 Some(namespace) => sender.clone().callback(move |info: PointerEventInfo| {
-                    if info.is_right_button_pressed {
+                    if info.is_right_button_pressed && network {
+                        Msg::NavNetworkContext { extended: info.modifiers.contains(InputModifiers::SHIFT) }
+                    } else if info.is_right_button_pressed {
                         Msg::NavContext(None)
                     } else if info.is_middle_button_pressed {
                         // 命名空间要先经 Shell 解析成 PIDL，当前没有后台标签通路；
                         // 显式吞掉，避免中键把当前页导航走。
                         Msg::Noop
+                    } else if network && toggle.is_some() && info.x < chevron_zone {
+                        Msg::NavToggleNetwork
                     } else if libraries && toggle.is_some() && info.x < chevron_zone {
                         Msg::NavToggleLibraries
                     } else {
@@ -266,10 +271,13 @@ impl ExplorerView {
             let namespace = namespace.clone();
             let focus_rows = Rc::clone(focus_rows);
             move |info: KeyEventInfo| {
-                // 原生 `Alt+Enter`：查看焦点项的系统属性表。导航行有路径才可查；
-                // 主页 / 命名空间行没有可交给 Shell 的文件系统路径。
+                // 属性归焦点行所有，即使右边仍停在另一个文件夹。
                 if info.key == VirtualKey::ENTER && info.modifiers == InputModifiers::ALT {
                     if info.status.was_down {
+                        return true;
+                    }
+                    if network {
+                        let _ = sender.send(Msg::SystemTask(SystemTask::NetworkSharingCenter));
                         return true;
                     }
                     let Some(target) = target.as_deref() else {
@@ -285,6 +293,10 @@ impl ExplorerView {
                     || (info.key == VK_F10 && info.modifiers == InputModifiers::SHIFT);
                 if menu_key {
                     if info.status.was_down {
+                        return true;
+                    }
+                    if network {
+                        let _ = sender.send(Msg::NavNetworkContext { extended: false });
                         return true;
                     }
                     // 图库没有可复用的导航菜单。
@@ -336,6 +348,7 @@ impl ExplorerView {
                                     Some(_) if wsl => Msg::NavToggleWsl,
                                     Some(path) => Msg::NavToggle(path.clone()),
                                     None if libraries => Msg::NavToggleLibraries,
+                                    None if network => Msg::NavToggleNetwork,
                                     None if home => Msg::NavToggleHome,
                                     None => Msg::NavToggleThisPc,
                                 };
@@ -367,8 +380,9 @@ impl ExplorerView {
                 .horizontal_alignment(HorizontalAlignment::Center)
                 .vertical_alignment(VerticalAlignment::Center)
                 .into(),
-            None if gallery => FontIcon::new()
-                .glyph(self.theme.glyph(IconRef::Gallery).to_string())
+            None if gallery || network || path.and_then(Path::to_str)
+                .and_then(cabin_shell_win::unc_server_root).is_some() => FontIcon::new()
+                .glyph(self.theme.glyph(if gallery { IconRef::Gallery } else { IconRef::Network }).to_string())
                 .font_size(tokens.nav_icon_size)
                 .foreground(color(label_color))
                 .horizontal_alignment(HorizontalAlignment::Center)

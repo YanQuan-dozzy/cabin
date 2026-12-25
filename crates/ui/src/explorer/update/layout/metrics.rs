@@ -82,8 +82,13 @@ impl ExplorerView {
         self.ribbon_pressed = None;
         self.recompute_viewport_rows();
     }
-    pub(in crate::explorer) fn effective_column_width(&self, column: ColumnId) -> f64 {
+    /// 列头、行、拖动起点与横向滚动的宽度取同一套尺寸。
+    pub(in crate::explorer) fn details_tokens(&self) -> cabin_ui_kit::Tokens {
         let tokens = self.theme.tokens;
+        if self.core.is_recycle_bin() { tokens.recycle_bin_details() } else { tokens }
+    }
+    pub(in crate::explorer) fn effective_column_width(&self, column: ColumnId) -> f64 {
+        let tokens = self.details_tokens();
         let fallback = match column {
             // 名称列可能已因视口变窄而收缩，用实际宽度作为拖动起点。
             ColumnId::Name => return self.name_column_width(),

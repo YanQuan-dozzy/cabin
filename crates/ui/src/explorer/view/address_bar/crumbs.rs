@@ -42,6 +42,10 @@ impl ExplorerView {
                     )
                     .into(),
             );
+            // 回收站只显示根段，已删除的文件夹不作为可下钻的路径分支。
+            if tokens.family.is_win11() && *target == EntryId::RecycleBin {
+                continue;
+            }
             let child = self.virtual_crumbs.get(index + 1).map(|(_, child)| child.clone());
             items.push(self.crumb_folder_button(target.clone(), child, label, context));
         }

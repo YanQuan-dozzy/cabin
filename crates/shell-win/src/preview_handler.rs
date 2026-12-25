@@ -478,7 +478,7 @@ pub(super) fn is_blocked_handler(clsid: &GUID) -> bool {
     requires_approval && !listed(APPROVED)
 }
 
-fn local_preview_path(original: &Path) -> PortResult<PathBuf> {
+pub(super) fn local_preview_path(original: &Path) -> PortResult<PathBuf> {
     if path_key(original).is_none() || !is_local_file_path(original) {
         return Err(PortError::Unsupported("该位置的系统预览"));
     }

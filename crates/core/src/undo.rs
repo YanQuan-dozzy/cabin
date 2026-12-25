@@ -99,6 +99,19 @@ pub enum UndoAction {
 }
 
 impl UndoAction {
+    /// 「此电脑」右键菜单只显示可撤消的动作，不把文件名或条数带进窄菜单。
+    pub fn menu_label(&self) -> &'static str {
+        crate::i18n::tr(match self {
+            Self::Delete { .. } => "撤消 删除",
+            Self::Rename { .. } | Self::RenameMany { .. } => "撤消 重命名",
+            Self::Copy { .. } => "撤消 复制",
+            Self::Move { .. } | Self::MoveIntoNewFolder { .. } => "撤消 移动",
+            Self::CreateFolder { .. } => "撤消 新建文件夹",
+            Self::CreateShortcuts { .. } => "撤消 创建快捷方式",
+            Self::Attributes { .. } => "撤消 修改属性",
+        })
+    }
+
     /// 状态栏 / 菜单里展示的短描述。
     ///
     /// 文案走 `i18n::tr_args`：这里是 core 里少数直接产出用户可见句子的地方，

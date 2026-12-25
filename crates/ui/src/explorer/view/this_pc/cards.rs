@@ -90,18 +90,21 @@ impl ExplorerView {
         devices: bool,
         columns: usize,
         gap: f64,
-        cards: Vec<(EntryId, View)>,
+        mut cards: Vec<(EntryId, View)>,
     ) -> (Vec<View>, Vec<usize>, Vec<EntryId>) {
         if cards.is_empty() {
             return (Vec::new(), Vec::new(), Vec::new());
         }
-        let tokens = self.theme.tokens;
-        let collapsed = self.this_pc_collapsed[usize::from(devices)];
-        let header = self.this_pc_group_header(context, label, cards.len(), devices, &tokens);
-        let mut views = vec![header];
-        if collapsed {
-            return (views, Vec::new(), Vec::new());
+        let order = self.this_pc_order();
+        let mut views = Vec::new();
+        if order.grouped {
+            views.push(self.this_pc_group_header(context, label, cards.len(), devices, &self.theme.tokens));
+            if self.this_pc_collapsed[usize::from(devices)] {
+                return (views, Vec::new(), Vec::new());
+            }
         }
+        // 和方向键的焦点表共用同一序列，不能只移动画出来的卡片。
+        order.arrange(&mut cards, |(id, _)| self.this_pc_fields(id), &WindowsNameOrder);
         let columns = columns.max(1);
         let row_lengths = cards.chunks(columns).map(<[_]>::len).collect();
         let ids = cards.iter().map(|(id, _)| id.clone()).collect();

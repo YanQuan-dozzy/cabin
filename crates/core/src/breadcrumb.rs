@@ -106,6 +106,19 @@ pub fn is_wsl_root(path: &Path) -> bool {
     wsl_parts(path).is_some_and(|(_, distro, _)| distro.is_none())
 }
 
+/// 去掉 Shell 在发行版名后附加的 WSL 服务器名，保留名称本身的括号。
+pub fn wsl_distro_label(name: &str) -> &str {
+    let text = name.trim_end();
+    let suffix = text.strip_suffix(')').and_then(|s| s.rsplit_once('('))
+        .or_else(|| text.strip_suffix('）').and_then(|s| s.rsplit_once('（')));
+    match suffix {
+        Some((label, host)) if !label.trim().is_empty() && is_wsl_root(Path::new(host.trim())) => {
+            label.trim_end()
+        }
+        _ => name,
+    }
+}
+
 /// WSL 路径所属的命名空间根（`\\wsl.localhost` 或 `\\wsl$`，沿用输入里的服务器写法）。
 pub fn wsl_root(path: &Path) -> Option<PathBuf> {
     wsl_parts(path).map(|(server, _, _)| PathBuf::from(format!(r"\\{server}")))
@@ -268,6 +281,16 @@ mod tests {
         let crumbs = breadcrumbs(Path::new(r"C:\"));
         assert_eq!(crumbs.len(), 1);
         assert_eq!(crumbs[0].label, "本地磁盘 (C:)");
+    }
+
+    #[test]
+    fn wsl_distro_labels_only_drop_a_trailing_wsl_host() {
+        assert_eq!(wsl_distro_label(r"Ubuntu (\\wsl.localhost)"), "Ubuntu");
+        assert_eq!(wsl_distro_label(r"Debian (Dev) (\\WSL$)"), "Debian (Dev)");
+        assert_eq!(wsl_distro_label(r"Ubuntu（\\WSL.LOCALHOST）"), "Ubuntu");
+        for name in ["Ubuntu-24.04", "Debian (Dev)", r"test (\\wsl.localhost2)", r"test (\\server)"] {
+            assert_eq!(wsl_distro_label(name), name);
+        }
     }
 
     #[cfg(windows)]

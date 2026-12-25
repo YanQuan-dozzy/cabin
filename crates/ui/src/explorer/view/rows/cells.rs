@@ -1,4 +1,5 @@
 use super::*;
+use cabin_ui_kit::tokens::IconCellLayout;
 
 /// 图标元素：已取到就画 PNG，没取到就留同尺寸占位。
 ///
@@ -144,16 +145,6 @@ pub(in crate::explorer) fn icon_rename_box(
 ///
 /// 选中画浅蓝圆角块 + 焦点边框，与自绘行同一套 token；**不画勾选角标**——原生
 /// 大图标视图只画底色，复选框是「查看 → 项目复选框」单独打开的。
-/// 图标格子的几何与视图模式。参数打包是为了让 `icon_cell_view` 不超 clippy 的参数上限，
-/// 也避免调用点把宽高顺序写反。
-#[derive(Clone, Copy, Debug)]
-pub(in crate::explorer) struct IconCellLayout {
-    pub(in crate::explorer) network: bool,
-    pub(in crate::explorer) mode: ViewMode,
-    pub(in crate::explorer) width: f64,
-    pub(in crate::explorer) height: f64,
-}
-
 pub(in crate::explorer) fn icon_cell_view(
     row: &Row,
     tokens: &cabin_ui_kit::Tokens,
@@ -166,21 +157,14 @@ pub(in crate::explorer) fn icon_cell_view(
         network,
         width: cell_w,
         height: cell_h,
+        icon_side,
+        gutter,
+        padding,
     } = layout;
     let win11 = tokens.family.is_win11();
-    let large = win11 && mode == ViewMode::LargeIcons;
     let device_tile = network && mode == ViewMode::Tiles;
-    let gutter = if device_tile {
-        tokens.hairline_width * 2.0
-    } else if large {
-        tokens.icon_gap / 2.0
-    } else {
-        0.0
-    };
     let width = cell_w - gutter * 2.0;
     let height = cell_h - gutter * 2.0;
-    let icon_side = mode.icon_size() as f64
-        + if large { tokens.icon_gap * 1.5 } else { 0.0 };
     // 同一排图标和宽高各异的缩略图共用底线，名称的位置不随图片比例跳动。
     let icon = if network && row.icon.is_none() {
         // 设备提供程序取图失败时也保留图标位，不能回退成普通黄色文件夹。
@@ -227,10 +211,11 @@ pub(in crate::explorer) fn icon_cell_view(
     } else {
         TextAlignment::Center
     };
-    let name_width = if win11 && mode == ViewMode::Tiles {
-        width - icon_side - tokens.icon_gap * 3.0 - tokens.hairline_width * 2.0
+    let inner_width = width - (padding + tokens.hairline_width) * 2.0;
+    let name_width = if mode == ViewMode::Tiles {
+        inner_width - icon_side - tokens.icon_gap
     } else {
-        width - tokens.icon_gap * 2.0
+        inner_width
     };
     // 就地改名：把名字换成原生那样的白底 1px 边框输入框（与行内编辑同一套参数）。
     let name: View = match events.edit.as_ref() {
@@ -240,16 +225,26 @@ pub(in crate::explorer) fn icon_cell_view(
             text_alignment,
             tokens,
         ),
-        None => TextBlock::new()
-            .text(&row.name)
-            .font_family(tokens.font_ui)
-            .font_size(tokens.file_font_size)
-            .foreground(text_color)
-            .text_alignment(text_alignment)
-            .text_trimming(TextTrimming::CharacterEllipsis)
-            .text_wrapping(if win11 { TextWrapping::Wrap } else { TextWrapping::NoWrap })
-            .max_lines(2)
-            .into(),
+        None => {
+            let label = TextBlock::new()
+                .text(&row.name)
+                .font_family(tokens.font_ui)
+                .font_size(tokens.file_font_size)
+                .foreground(text_color)
+                .text_alignment(text_alignment)
+                .text_trimming(TextTrimming::CharacterEllipsis);
+            if mode == ViewMode::Tiles {
+                label.text_wrapping(if win11 { TextWrapping::Wrap } else { TextWrapping::NoWrap })
+                    .max_lines(2)
+                    .into()
+            } else {
+                label.max_width(name_width)
+                    .line_height(tokens.icon_name_line_height())
+                    .text_wrapping(TextWrapping::Wrap)
+                    .max_lines(cabin_ui_kit::Tokens::ICON_NAME_LINES)
+                    .into()
+            }
+        }
     };
 
     let content: View = if device_tile {
@@ -299,7 +294,7 @@ pub(in crate::explorer) fn icon_cell_view(
         StackPanel::new()
             .orientation(Orientation::Vertical)
             .spacing(tokens.icon_gap)
-            .vertical_alignment(if win11 { VerticalAlignment::Top } else { VerticalAlignment::Center })
+            .vertical_alignment(VerticalAlignment::Top)
             .children((icon, name))
             .into()
     };
@@ -338,7 +333,7 @@ pub(in crate::explorer) fn icon_cell_view(
         .border_brush(color(border))
         .border_thickness(Thickness::uniform(tokens.hairline_width))
         .corner_radius(CornerRadius::uniform(tokens.corner_radius))
-        .padding(Thickness::uniform(if device_tile { tokens.hairline_width } else { tokens.icon_gap }))
+        .padding(Thickness::uniform(padding))
         .on_pointer_pressed(events.press)
         .on_pointer_released(events.released)
         .on_pointer_entered(events.enter)
@@ -395,7 +390,13 @@ pub(in crate::explorer) fn listing_row(
     format: RowCacheKey,
     icons: &LoadedIcons,
 ) -> Row {
-    let size = if format.compact_sizes { format::size_in_kilobytes } else { format::size };
+    let size = |bytes: u64, is_dir: bool| {
+        if format.compact_sizes {
+            format::size_column(bytes, is_dir, format.auto_size_units)
+        } else {
+            format::size(bytes, is_dir)
+        }
+    };
     Row {
         name: display_name(entry, format.show_extensions).into(),
         group: None,
@@ -408,7 +409,9 @@ pub(in crate::explorer) fn listing_row(
             "".into()
         },
         kind: format::entry_kind(entry).into(),
-        size: size(entry.size, entry.is_dir || entry.network.is_some()).into(),
+        // 回收站的目录项有自己的删除时大小，零字节也要显示为 0 KB。
+        size: size(entry.size, (entry.is_dir && *entry.parent != EntryId::RecycleBin)
+            || entry.network.is_some()).into(),
         path: if format.show_path {
             entry.parent.as_path().map(|path| path.to_string_lossy().into_owned()).unwrap_or_default().into()
         } else {

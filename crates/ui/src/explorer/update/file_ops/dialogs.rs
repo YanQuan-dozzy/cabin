@@ -26,6 +26,7 @@ impl ExplorerView {
                 | DialogKind::PermanentDelete { .. }
                 | DialogKind::RecycleDelete { .. }
                 | DialogKind::EmptyRecycleBin { .. }
+                | DialogKind::RestoreAll { .. }
                 | DialogKind::Settings { .. }
                 | DialogKind::Columns { .. }
                 | DialogKind::Gallery { .. }
@@ -54,7 +55,7 @@ impl ExplorerView {
                 self.core.has_name(&dialog.draft)
             }
             // 重命名要排除自己，否则「只改大小写」永远提交不了。
-            DialogKind::Rename { item, .. } => self.core.has_other_name(&dialog.draft, item),
+            DialogKind::Rename { item, .. } => self.rename_target_conflicts(item, &dialog.draft),
             DialogKind::NewShortcut { .. }
             | DialogKind::RenameVolume { .. }
             | DialogKind::CompressArchive { .. }
@@ -64,6 +65,7 @@ impl ExplorerView {
             | DialogKind::PermanentDelete { .. }
             | DialogKind::RecycleDelete { .. }
             | DialogKind::EmptyRecycleBin { .. }
+            | DialogKind::RestoreAll { .. }
             | DialogKind::Settings { .. }
             | DialogKind::Columns { .. }
             | DialogKind::Gallery { .. }
@@ -85,6 +87,22 @@ impl ExplorerView {
         };
         duplicate.then(|| tr("此文件夹中已存在同名项目").to_string())
     }
+    /// 改名后的重名判断：目标在当前列表里就问列表，否则直接看文件系统（导航窗格行）。
+    fn rename_target_conflicts(&self, item: &EntryId, name: &str) -> bool {
+        let Some(path) = item.as_path() else {
+            return self.core.has_other_name(name, item);
+        };
+        let parent = path.parent();
+        let in_listing = parent.is_some_and(|parent| {
+            self.current_path().is_some_and(|current| same_path(&current, parent))
+        });
+        if in_listing {
+            self.core.has_other_name(name, item)
+        } else {
+            parent.is_some_and(|parent| parent.join(name).exists())
+        }
+    }
+
     pub(in crate::explorer) fn finish_dialog(
         &mut self,
         result: ContentDialogResult,
@@ -234,6 +252,14 @@ impl ExplorerView {
             )
         ) {
             self.dialog = None;
+            return;
+        }
+        if matches!(self.dialog.as_ref().map(|dialog| &dialog.kind), Some(DialogKind::RestoreAll { .. })) {
+            if let Some(DialogKind::RestoreAll { items }) = self.dialog.take().map(|dialog| dialog.kind) {
+                if result == ContentDialogResult::Primary {
+                    self.restore_recycle_items(items, context);
+                }
+            }
             return;
         }
         // 清空回收站：确认后不可撤销，只有主按钮（清空）才执行。
@@ -663,7 +689,12 @@ impl ExplorerView {
             }
             DialogKind::Rename { item, original } => {
                 let undo = local_rename_undo(&item, &original, &name);
-                self.pending_select = Some(name.clone());
+                let in_listing = item.as_path().and_then(Path::parent).is_some_and(|parent| {
+                    self.current_path().is_some_and(|current| same_path(&current, parent))
+                });
+                if in_listing {
+                    self.pending_select = Some(name.clone());
+                }
                 context.spawn_background(move |_| {
                     let error = host
                         .operate_with_owner(
@@ -686,6 +717,7 @@ impl ExplorerView {
             // 清空回收站 / 选择详细信息在 `finish_dialog` 里已经处理掉，这里不可能遇到；
             // 兜底写成空操作，避免将来新增对话框时被误建成文件。
             DialogKind::EmptyRecycleBin { .. }
+            | DialogKind::RestoreAll { .. }
             | DialogKind::CompressArchive { .. }
             | DialogKind::Columns { .. }
             | DialogKind::Gallery { .. }

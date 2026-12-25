@@ -3,8 +3,8 @@
 //! 原生 Explorer 的「属性」是 Shell 的属性表（常规 / 安全 / 详细信息 / 以前的版本），
 //! 由 `SHObjectProperties` 直接提供，外观与第三方属性页天然一致。
 //!
-//! **模态**：调用会一直阻塞到用户关闭。`SHObjectProperties` 自己泵消息，所以**不能**放在
-//! Shell STA 线程；UI 层在后台线程调用它。
+//! 普通文件、文件夹和多选属性可能阻塞到用户关闭，UI 在后台调用，避免占用共享 Shell 队列。
+//! 单个盘根的属性需要主窗口承载，走 [`crate::open_drive_properties`]。
 
 use cabin_core::id::EntryId;
 use cabin_core::ports::{PortError, PortResult};

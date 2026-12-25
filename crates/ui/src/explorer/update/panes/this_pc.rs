@@ -56,6 +56,10 @@ impl ExplorerView {
         };
         self.select_this_pc_tile(&location);
         if self.uses_overlay_menus() {
+            if self.theme.family().is_win11() && self.this_pc_drive_for(&location).is_some() {
+                self.open_this_pc_drive_menu(location, context);
+                return;
+            }
             let rows = self.this_pc_tile_menu_rows(&location);
             self.open_context_menu_here(rows);
             return;
@@ -73,14 +77,22 @@ impl ExplorerView {
     }
 
     pub(in crate::explorer) fn queue_this_pc_background_menu(&mut self, context: &ComponentContext<Self>) {
-        let Some(tab) = self.core.tabs.active().map(|tab| tab.id.clone()) else {
-            return;
-        };
-        if self.uses_overlay_menus() {
-            let rows = self.this_pc_background_menu_rows();
-            self.open_context_menu_here(rows);
+        if !self.is_this_pc() || self.core.is_searching() {
             return;
         }
+        if self.uses_overlay_menus() {
+            if self.theme.family().is_win11() {
+                self.open_this_pc_background_menu();
+            } else {
+                self.open_context_menu_here(self.this_pc_background_menu_rows());
+            }
+            return;
+        }
+        self.queue_classic_this_pc_background_menu(context);
+    }
+
+    pub(in crate::explorer) fn queue_classic_this_pc_background_menu(&mut self, context: &ComponentContext<Self>) {
+        let Some(tab) = self.core.tabs.active_id() else { return };
         if !context.run_window(move |handle| Msg::ThisPcBackgroundMenuDone {
             tab,
             result: cabin_shell_win::this_pc_background_menu(handle.as_raw() as isize),

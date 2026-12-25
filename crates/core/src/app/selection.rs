@@ -1,5 +1,22 @@
 use super::*;
 
+fn item_count(count: usize) -> String {
+    let mut digits = count.to_string();
+    let mut index = digits.len();
+    while index > 3 {
+        index -= 3;
+        digits.insert(index, ',');
+    }
+    digits
+}
+
+#[test]
+fn status_groups_long_counts_by_thousands() {
+    assert_eq!(item_count(999), "999");
+    assert_eq!(item_count(18_166), "18,166");
+    assert_eq!(item_count(1_000_000), "1,000,000");
+}
+
 impl AppCore {
     /// 状态栏的三个独立段落：总数常显，选中数与合计大小按需出现。
     /// 键入定位：敲一个字符并跳到第一个匹配项。返回是否改变了选择。
@@ -58,7 +75,7 @@ impl AppCore {
         let selected = match selected_count {
             0 => None,
             1 => Some(tr("选中 1 个项目").to_string()),
-            count => Some(tr_fill("已选择 {} 个项目", &[&count.to_string()])),
+            count => Some(tr_fill("已选择 {} 个项目", &[&item_count(count)])),
         };
         // 原生只在选中的全是文件时显示合计大小；选中文件夹或混合选择都不显示。
         // 0 字节文件仍要显示 `0 字节`，所以不能用 sum == 0 判断有无大小段。
@@ -73,9 +90,20 @@ impl AppCore {
             })
             .flatten();
         StatusSegments {
-            total: tr_fill("{} 个项目", &[&self.entries.len().to_string()]),
+            total: tr_fill("{} 个项目", &[&item_count(self.entries.len())]),
             selected,
             size,
+        }
+    }
+    /// 还原全部与清空都针对完整快照，列筛选只影响可见行与选区。
+    pub fn recycle_restore_targets(&self, all: bool) -> Vec<EntryId> {
+        if !self.is_recycle_bin() {
+            return Vec::new();
+        }
+        if all {
+            self.all_entries.iter().map(|entry| entry.id.clone()).collect()
+        } else {
+            self.selected_ids()
         }
     }
     // —— 选中项 ——

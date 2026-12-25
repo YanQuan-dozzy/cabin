@@ -261,6 +261,15 @@ impl ExplorerView {
             }
             Msg::NewItemMenu => self.new_item_menu(context),
             Msg::RestoreFromRecycle { all } => self.restore_from_recycle(all, context),
+            Msg::RecycleRestored(result) => {
+                self.notice = Some(match result {
+                    Ok(count) => tr_args("已还原 {count} 个项目", &[("count", &count.to_string())]),
+                    Err(error) => file_operation_notice("还原", &error),
+                });
+                if self.core.is_recycle_bin() {
+                    self.reload(context);
+                }
+            }
             Msg::EmptyRecycleBin => self.begin_empty_recycle_bin(),
             Msg::SetWallpaper => self.set_wallpaper(context),
             Msg::RunAsAdmin => self.run_as_admin_selected(context),

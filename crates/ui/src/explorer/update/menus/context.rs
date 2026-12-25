@@ -3,11 +3,14 @@ use super::*;
 impl ExplorerView {
     /// 导航行的系统属性表：右键「属性」与 `Alt+Enter` 共用。
     pub(in crate::explorer) fn open_nav_properties(&mut self, path: PathBuf, context: &ComponentContext<Self>) {
+        let id = EntryId::from(path);
+        if self.try_open_drive_properties(std::slice::from_ref(&id), context) {
+            return;
+        }
         let Some(host) = self.shell.clone() else {
             self.notice = Some(tr("Shell 线程不可用，无法打开属性").to_string());
             return;
         };
-        let id = EntryId::from_path(Arc::from(path.as_path()));
         context.spawn_background(move |_| {
             let error = host
                 .open_properties(&id)
@@ -46,25 +49,16 @@ impl ExplorerView {
                 self.remove_recent_file(&path, context);
                 self.notice = Some(tr("已从 Cabin 的最近使用记录中移除").to_string());
             }
-            Ok(Some(RecentFileChoice::Properties)) => {
-                let Some(host) = self.shell.clone() else {
-                    self.notice = Some(tr("Shell 线程不可用，无法打开属性").to_string());
-                    return;
-                };
-                let id = EntryId::from_path(Arc::from(path.as_path()));
-                context.spawn_background(move |_| {
-                    let error = host
-                        .open_properties(&id)
-                        .err()
-                        .map(|error| tr_args("属性：{error}", &[("error", &error.to_string())]));
-                    Msg::NavMenuActionDone(error)
-                });
-            }
+            Ok(Some(RecentFileChoice::Properties)) => self.open_nav_properties(path, context),
         }
     }
 
-    /// 标题栏「查看」：Win10 弹出系统菜单，Win11 使用命令栏的弹层。
+    /// 主页的命令栏菜单独立于右键样式，经典视图列表没有窗格和显示开关。
     pub(in crate::explorer) fn show_view_menu(&mut self, context: &ComponentContext<Self>) {
+        if self.core.is_win11_home() {
+            self.open_home_view_menu();
+            return;
+        }
         if self.uses_overlay_menus() {
             self.open_dropdown(self.view_menu_rows());
             return;
@@ -84,7 +78,17 @@ impl ExplorerView {
         &mut self,
         context: &ComponentContext<Self>,
         anchor: Option<(f64, f64)>,
+        extended: bool,
     ) {
+        if self.core.is_network() {
+            if self.uses_overlay_menus() && !extended {
+                let at = anchor.or_else(|| cursor_client_dip(self.hwnd)).unwrap_or_default();
+                self.open_network_background_menu(at, context);
+            } else {
+                self.queue_classic_background_menu(context, extended);
+            }
+            return;
+        }
         // 图库不是 Shell 文件夹，`TrackPopupMenuEx` 的背景项没有可作用的位置。
         if self.is_gallery() {
             self.notice = Some(tr("图库没有文件夹背景菜单；用命令栏的排序 / 查看即可").to_string());
@@ -115,7 +119,7 @@ impl ExplorerView {
             self.open_overlay_menu(at, rows, generation);
             return;
         }
-        self.queue_classic_background_menu(context);
+        self.queue_classic_background_menu(context, false);
     }
 
     /// Win32 经典文件夹背景菜单（菜单样式 Win10、回收站、虚拟位置与「显示更多选项」共用）。
@@ -127,6 +131,7 @@ impl ExplorerView {
     pub(in crate::explorer) fn queue_classic_background_menu(
         &mut self,
         context: &ComponentContext<Self>,
+        extended: bool,
     ) {
         let Some(active) = self.core.tabs.active() else {
             return;
@@ -146,11 +151,17 @@ impl ExplorerView {
             undo: self.core.undo_description(),
         };
         let filter = self.classic_menu_filter(cabin_core::menu::MenuSurface::Background);
+        let network = self.core.is_network();
         self.queue_context_menu(context, move |owner, position| {
-            let outcome = cabin_shell_win::background_menu(&folder, owner, &state, position, &filter);
+            let outcome = if network {
+                cabin_shell_win::network_background_menu(owner, &state, position, &filter, extended)
+            } else {
+                cabin_shell_win::background_menu(&folder, owner, &state, position, &filter)
+            };
             Msg::BackgroundMenuDone {
                 tab,
                 folder,
+                network_root: network,
                 outcome,
             }
         });
@@ -230,11 +241,18 @@ impl ExplorerView {
     }
     /// 背景菜单的「属性」：当前目录自己的属性表（原生也是同一个对话框）。
     pub(in crate::explorer) fn folder_properties(&mut self, context: &ComponentContext<Self>) {
+        if self.core.is_network() {
+            self.run_system_task(SystemTask::NetworkSharingCenter, context);
+            return;
+        }
         let Some(location) = self.core.tabs.active().map(|tab| tab.location.clone()) else {
             return;
         };
         if location.as_path().is_none() {
             self.notice = Some(tr("这个位置没有属性表").to_string());
+            return;
+        }
+        if self.try_open_drive_properties(std::slice::from_ref(&location), context) {
             return;
         }
         let Some(host) = self.shell.clone() else {
@@ -295,7 +313,14 @@ impl ExplorerView {
         extended: bool,
         context: &ComponentContext<Self>,
     ) {
-        if self.uses_overlay_menus() && !extended {
+        if self.core.is_network() {
+            // 多选和打印机、媒体设备等由网络提供程序为整个选区决定可用命令。
+            if let Some((item, path)) = self.network_computer().filter(|_| self.uses_overlay_menus() && !extended) {
+                self.open_network_menu(origin, item, &path, context);
+            } else {
+                self.queue_classic_item_menu(extended, context);
+            }
+        } else if self.uses_overlay_menus() && !extended {
             self.prepare_item_menu(context);
             let target = ShellMenuTarget::Items(self.core.selected_ids());
             let generation = self.begin_overlay_menu(Some(target), context);
@@ -318,7 +343,19 @@ impl ExplorerView {
     ) -> Option<u64> {
         self.shell_entries.clear();
         self.shell_menu_target = None;
-        if !self.core.settings.menu_one_step {
+        // 磁盘清理、设备固定到开始等命令在精简模式也依赖提供程序。
+        let network_item = matches!(&target, Some(
+            ShellMenuTarget::NetworkComputer(_) | ShellMenuTarget::NavItem(EntryId::Network)
+        ));
+        let device = network_item || matches!(&target, Some(ShellMenuTarget::ThisPcDrive(_)));
+        let network_background = matches!(&target, Some(ShellMenuTarget::Background(EntryId::Network)));
+        // Win10 观感保留完整的网络命令集，菜单的排版跟随普通文件夹。
+        let classic_network = (network_item || network_background)
+            && !crate::explorer::menu_overlay::network_overlay_for(
+                self.theme.family(), self.core.settings.menu_style, false,
+            );
+        let one_step = self.core.settings.menu_one_step || classic_network;
+        if !one_step && !device {
             return None;
         }
         let target = target?;
@@ -330,13 +367,18 @@ impl ExplorerView {
         self.shell_menu_generation = self.shell_menu_generation.wrapping_add(1);
         let generation = self.shell_menu_generation;
         let owner = self.hwnd;
-        let refresh_send_to = self.core.settings.menu_send_to;
+        let refresh_send_to = !device && !network_background && self.core.settings.menu_send_to;
         let load_new_items =
-            matches!(&target, ShellMenuTarget::Background(_)) && self.new_item_types.is_empty();
+            matches!(&target, ShellMenuTarget::Background(EntryId::Path(_))) && self.new_item_types.is_empty();
         context.spawn_background(move |_| {
             let result = match &target {
                 ShellMenuTarget::Items(items) => host.item_menu_entries(items.clone(), owner, false),
+                ShellMenuTarget::NetworkComputer(item) => host.network_menu_entries(item.clone(), owner, one_step),
+                ShellMenuTarget::NavItem(EntryId::Network) => host.network_menu_entries(EntryId::Network, owner, one_step),
                 ShellMenuTarget::Background(folder) => host.background_menu_entries(folder.clone(), owner),
+                ShellMenuTarget::NavItem(item) | ShellMenuTarget::ThisPcDrive(item) => {
+                    host.item_menu_entries(vec![item.clone()], owner, false)
+                }
             };
             let entries = result
                 .ok()
@@ -377,7 +419,7 @@ impl ExplorerView {
             return;
         };
         let position = self.shell_menu_position;
-        self.shell_entries.clear();
+        let entries = std::mem::take(&mut self.shell_entries);
         let Some(active) = self.core.tabs.active() else {
             return;
         };
@@ -385,14 +427,193 @@ impl ExplorerView {
         let folder = active.location.clone();
         let owner = self.hwnd;
         match target {
+            ShellMenuTarget::NetworkComputer(item) | ShellMenuTarget::NavItem(item @ EntryId::Network) => {
+                if item != EntryId::Network && !self.is_current_network_computer(&item) {
+                    return;
+                }
+                let Some((_, label)) = cabin_core::menu::ShellEntry::flatten(&entries)
+                    .into_iter().find(|(command, _)| *command == id) else { return };
+                // 扩展可能弹模态对话框，等弹层关闭并提交后再借主窗口执行。
+                if !context.run_window(move |handle| {
+                    let outcome = cabin_shell_win::invoke_network_entry(
+                        &item, handle.as_raw() as isize, position, id, &label,
+                    );
+                    if item == EntryId::Network {
+                        Msg::NavNetworkMenuDone(outcome.map(|()| None))
+                    } else {
+                        Msg::NetworkMenuDone { tab, items: vec![item], outcome: outcome.map(|()| None) }
+                    }
+                }) {
+                    self.notice = Some(tr("无法打开右键菜单").to_string());
+                }
+            }
             ShellMenuTarget::Items(items) => {
                 let outcome = cabin_shell_win::invoke_item_entry(&items, owner, position, id, false);
                 let _ = context.sender().send(Msg::ClassicItemMenuDone { tab, folder, items, outcome });
             }
+            ShellMenuTarget::Background(EntryId::Network) => {
+                if !self.is_network_background() {
+                    return;
+                }
+                let Some((_, label)) = cabin_core::menu::ShellEntry::flatten(&entries)
+                    .into_iter().find(|(command, _)| *command == id) else { return };
+                if !context.run_window(move |handle| {
+                    let outcome = cabin_shell_win::invoke_network_background_entry(
+                        handle.as_raw() as isize, position, id, &label,
+                    );
+                    Msg::BackgroundMenuDone { tab, folder: EntryId::Network, network_root: true, outcome }
+                }) {
+                    self.notice = Some(tr("无法打开右键菜单").to_string());
+                }
+            }
             ShellMenuTarget::Background(folder) => {
                 let outcome = cabin_shell_win::invoke_background_entry(&folder, owner, position, id);
-                let _ = context.sender().send(Msg::BackgroundMenuDone { tab, folder, outcome });
+                let _ = context.sender().send(Msg::BackgroundMenuDone { tab, folder, network_root: false, outcome });
             }
+            ShellMenuTarget::NavItem(item) => {
+                let outcome = cabin_shell_win::invoke_item_entry(
+                    std::slice::from_ref(&item),
+                    owner,
+                    position,
+                    id,
+                    false,
+                );
+                let _ = context.sender().send(Msg::NavItemMenuDone { item, outcome });
+            }
+            ShellMenuTarget::ThisPcDrive(location) => {
+                if !self.is_current_drive_target(&location) {
+                    return;
+                }
+                let outcome = cabin_shell_win::invoke_item_entry(
+                    std::slice::from_ref(&location), owner, position, id, false,
+                );
+                let _ = context.sender().send(Msg::ThisPcClassicDone { tab, location, outcome });
+            }
+        }
+    }
+
+    /// 导航窗格文件夹 / 驱动器的右键菜单：内容页同款行 + 导航专属项 + 自定义菜单过滤。
+    ///
+    /// 目标固定在这一个文件夹上（`OpenMenu::target`）；一步模式的系统项与经典菜单都按
+    /// 这个目标枚举 / 回放，不要求它当前被选中或在当前列表中。
+    pub(in crate::explorer) fn open_nav_folder_menu(
+        &mut self,
+        path: PathBuf,
+        can_remove: bool,
+        context: &ComponentContext<Self>,
+    ) {
+        let drive = is_drive_root(&path);
+        self.prepare_item_menu(context);
+        if drive {
+            if self.new_item_types.is_empty() {
+                self.new_item_types = cabin_shell_win::new_item_types();
+            }
+            self.load_new_item_icons(context);
+        }
+        let item = EntryId::from_path(Arc::from(path.as_path()));
+        let generation = self.begin_overlay_menu(Some(ShellMenuTarget::NavItem(item.clone())), context);
+        let rows = if drive {
+            self.nav_drive_menu_rows(&path)
+        } else {
+            self.nav_folder_menu_rows(&path, can_remove)
+        };
+        let at = cursor_client_dip(self.hwnd).unwrap_or((0.0, 0.0));
+        self.open_overlay_menu(at, rows, generation);
+        if let Some(menu) = &mut self.menu {
+            menu.target = Some(item);
+        }
+    }
+
+    /// 一步模式的后台枚举回来时，按当前弹层目标重建行。
+    pub(in crate::explorer) fn nav_menu_rows_for_target(&self, item: &EntryId) -> Vec<MenuRow> {
+        if *item == EntryId::Network {
+            return self.network_navigation_rows();
+        }
+        let Some(path) = item.as_path() else {
+            return Vec::new();
+        };
+        if is_drive_root(path) {
+            return self.nav_drive_menu_rows(path);
+        }
+        let pinned = self.quick_access_is_pinned(path);
+        let can_remove = !pinned && self.quick_access_system_item(path).is_some();
+        self.nav_folder_menu_rows(path, can_remove)
+    }
+
+    /// 导航窗格行的经典菜单（「显示更多选项」）：只作用在这个路径上，不依赖选区。
+    pub(in crate::explorer) fn queue_classic_nav_item_menu(
+        &mut self,
+        item: EntryId,
+        context: &ComponentContext<Self>,
+    ) {
+        let filter = self.classic_menu_filter(cabin_core::menu::MenuSurface::Item);
+        let items = vec![item.clone()];
+        self.queue_context_menu(context, move |owner, position| {
+            let outcome = cabin_shell_win::context_menu(&items, owner, position, false, &filter);
+            Msg::NavItemMenuDone { item: item.clone(), outcome }
+        });
+    }
+
+    /// 导航窗格行经典菜单 / 一步系统项的结果：删除、改名、属性交回宿主，其余 Shell 已执行。
+    pub(in crate::explorer) fn apply_nav_item_menu_outcome(
+        &mut self,
+        item: EntryId,
+        outcome: PortResult<ContextMenuOutcome>,
+        context: &ComponentContext<Self>,
+    ) {
+        match outcome {
+            Ok(ContextMenuOutcome::Invoked) => self.reload(context),
+            Ok(ContextMenuOutcome::Cancelled) => {}
+            Ok(ContextMenuOutcome::OpenSelection) => self.open_location(item, context),
+            Ok(ContextMenuOutcome::Clipboard(mode)) => {
+                self.copy_items_to_clipboard(mode, vec![item], context);
+            }
+            Ok(ContextMenuOutcome::CopyPaths) => self.copy_paths_items(vec![item], context),
+            Ok(ContextMenuOutcome::Delete) => {
+                if self.core.settings.delete_confirm {
+                    self.dialog = Some(DialogState {
+                        kind: DialogKind::RecycleDelete { items: vec![item], count: 1 },
+                        draft: String::new(),
+                    });
+                } else {
+                    self.recycle_items(vec![item], context);
+                }
+            }
+            Ok(ContextMenuOutcome::Rename) => self.begin_rename_target(item),
+            Ok(ContextMenuOutcome::Properties) => {
+                if let Some(path) = item.as_path().map(Path::to_path_buf) {
+                    self.open_nav_properties(path, context);
+                }
+            }
+            Ok(ContextMenuOutcome::CustomizeMenu) => self.open_settings(true, context),
+            Err(error) => {
+                self.notice = Some(tr_args("无法打开右键菜单：{error}", &[("error", &error.to_string())]));
+            }
+        }
+    }
+
+    /// 经典导航菜单选择后的动作（Win10 样式 / Win11「显示更多选项」共用）。
+    pub(in crate::explorer) fn apply_this_pc_row_choice(
+        &mut self,
+        choice: ThisPcRowChoice,
+        context: &ComponentContext<Self>,
+    ) {
+        match choice {
+            ThisPcRowChoice::Refresh => {
+                // 与 F5 同一条路径：重新枚举盘符、容量与「此电脑」页图标。
+                let _ = context.sender().send(Msg::Refresh);
+            }
+            ThisPcRowChoice::SystemProperties => {
+                self.run_system_task(SystemTask::SystemProperties, context);
+            }
+            ThisPcRowChoice::ComputerManagement => {
+                self.run_system_task(SystemTask::ComputerManagement, context);
+            }
+            ThisPcRowChoice::MapDrive => self.begin_map_drive(),
+            ThisPcRowChoice::NetworkPlace => {
+                self.run_system_task(SystemTask::NetworkPlace, context);
+            }
+            ThisPcRowChoice::Disconnect(drive) => self.disconnect_drive(drive, context),
         }
     }
 
@@ -412,6 +633,16 @@ impl ExplorerView {
             return;
         }
         let filter = self.classic_menu_filter(cabin_core::menu::MenuSurface::Item);
+        if self.core.is_network() {
+            let pinned = self.network_computer().map(|(_, path)| self.quick_access_is_pinned(&path));
+            self.queue_context_menu(context, move |owner, position| {
+                let outcome = cabin_shell_win::network_context_menu(
+                    &items, owner, position, extended, &filter, pinned,
+                );
+                Msg::NetworkMenuDone { tab, items, outcome }
+            });
+            return;
+        }
         self.queue_context_menu(context, move |owner, position| {
             let outcome = cabin_shell_win::context_menu(&items, owner, position, extended, &filter);
             Msg::ClassicItemMenuDone {

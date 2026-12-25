@@ -378,6 +378,8 @@ pub(in crate::explorer) struct RowCacheKey {
     pub(in crate::explorer) show_attributes: bool,
     pub(in crate::explorer) show_path: bool,
     pub(in crate::explorer) compact_sizes: bool,
+    /// 详细信息列的大小是否按量级自动换算单位（设置「大小列自动换算单位」）。
+    pub(in crate::explorer) auto_size_units: bool,
     /// 「计算文件夹大小」覆盖值版本（见 `ExplorerView::folder_sizes_epoch`）。
     pub(in crate::explorer) folder_sizes: u64,
 }

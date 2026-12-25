@@ -11,6 +11,7 @@ use super::*;
 use cabin_core::menu::{ShellEntry, ShellEntryKind};
 use cabin_core::settings::{MenuStyle, MenuItemId};
 use cabin_shell_win::NewItemKind;
+use crate::explorer::tools::is_start_pinnable;
 
 use crate::menu::{MenuCommand, MenuMark, MenuRow};
 
@@ -18,6 +19,11 @@ use crate::menu::{MenuCommand, MenuMark, MenuRow};
 pub(in crate::explorer) fn overlay_menus_for(family: ThemeFamily, style: MenuStyle) -> bool {
     let _ = family;
     style == MenuStyle::Win11
+}
+
+/// Win11 网络菜单的精简命令集。Win10 保留经典命令集，弹窗外观服从文件夹菜单样式。
+pub(in crate::explorer) fn network_overlay_for(family: ThemeFamily, style: MenuStyle, extended: bool) -> bool {
+    family.is_win11() && overlay_menus_for(family, style) && !extended
 }
 
 /// 悬停展开子菜单的停顿。原生 24H2 约 200–300 ms；取中间值，慢手不误触、快手不觉得卡。
@@ -100,14 +106,27 @@ pub(in crate::explorer) fn history_label(
         EntryId::Pidl(_) | EntryId::FileId { .. } => tr("位置").to_string(),
     }
 }
+/// 命令栏的专用菜单还决定对齐方式和尺寸，右键菜单允许向上翻转。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MenuPlacement {
+    Context,
+    Dropdown,
+    RecycleMore,
+    HomeView,
+    ThisPcBackground,
+    ThisPcDrive,
+    NetworkComputer,
+    NetworkBackground,
+    NetworkNavigation,
+}
+
 /// 改变选择或目录时重建浮层。
 /// 只存**几何与数据**，视图每次渲染时按 `rows` 重建；这样换目录 / 选中变化不会把菜单
 /// 变成一个指向旧数据的面板（Win32 菜单是模态的，不存在这个问题）。
 pub(in crate::explorer) struct OpenMenu {
     /// 锚点：右键是光标位置，命令栏下拉是按钮位置（DIP，窗口坐标）。
     pub(in crate::explorer) anchor: (f64, f64),
-    /// 命令栏下拉留在工具栏下方；右键菜单可以放在锚点上方。
-    dropdown: bool,
+    placement: MenuPlacement,
     crumb_load: Option<CrumbMenuLoad>,
     pub(in crate::explorer) rows: Vec<MenuRow>,
     row_focus: Vec<ElementRef<Border>>,
@@ -139,6 +158,11 @@ pub(in crate::explorer) struct OpenMenu {
     pub(in crate::explorer) sub_pressed: Option<usize>,
     /// 一步模式的后台枚举轮次：结果回来时只更新还挂着同一轮次的这一张弹层。
     pub(in crate::explorer) shell_load: Option<u64>,
+    /// 导航窗格行或「此电脑」磁盘格子所指的单一路径。
+    ///
+    /// 行本身仍与内容页共用同一份构造（命令按选区编写），点选时统一包成
+    /// `MenuCommand::FolderTarget` 执行，不依赖当前选区或当前目录。
+    pub(in crate::explorer) target: Option<EntryId>,
 }
 
 struct CrumbMenuLoad {
@@ -155,6 +179,11 @@ impl Drop for CrumbMenuLoad {
 }
 
 impl OpenMenu {
+    /// 仅「此电脑」上弹出菜单的那块盘保留细焦点框。
+    pub(in crate::explorer) fn targets_drive(&self, item: &EntryId) -> bool {
+        self.placement == MenuPlacement::ThisPcDrive && self.target.as_ref() == Some(item)
+    }
+
     pub(in crate::explorer) fn new(anchor: (f64, f64), rows: Vec<MenuRow>) -> Self {
         let row_focus = rows.iter().map(|_| ElementRef::new()).collect();
         let scroll = ScrollViewportTracker::new([0.0, 0.0]);
@@ -162,7 +191,7 @@ impl OpenMenu {
         let _scroll_observation = scroll_ref.track_scroll_viewport(scroll.clone());
         Self {
             anchor,
-            dropdown: false,
+            placement: MenuPlacement::Context,
             crumb_load: None,
             rows,
             row_focus,
@@ -176,7 +205,12 @@ impl OpenMenu {
             pressed: None,
             sub_pressed: None,
             shell_load: None,
+            target: None,
         }
+    }
+
+    pub(in crate::explorer) fn is_recycle_more(&self) -> bool {
+        self.placement == MenuPlacement::RecycleMore
     }
 
     pub(in crate::explorer) fn loading_crumbs(
@@ -186,7 +220,7 @@ impl OpenMenu {
         task: ComponentTask,
     ) -> Self {
         let mut menu = Self::new(anchor, vec![MenuRow::status("正在读取文件夹…")]);
-        menu.dropdown = true;
+        menu.placement = MenuPlacement::Dropdown;
         menu.crumb_load = Some(CrumbMenuLoad { request, cancel, task });
         menu
     }
@@ -194,7 +228,7 @@ impl OpenMenu {
     pub(in crate::explorer) fn set_crumbs(&mut self, request: &Arc<()>, rows: Vec<MenuRow>) {
         if self.crumb_load.as_ref().is_some_and(|load| Arc::ptr_eq(&load.request, request)) {
             let mut ready = Self::new(self.anchor, rows);
-            ready.dropdown = true;
+            ready.placement = MenuPlacement::Dropdown;
             *self = ready;
         }
     }
@@ -236,5 +270,7 @@ mod commands;
 mod context;
 mod dropdowns;
 mod events;
+mod this_pc;
+mod network;
 mod view;
 

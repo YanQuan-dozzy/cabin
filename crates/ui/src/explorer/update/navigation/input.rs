@@ -273,9 +273,10 @@ impl ExplorerView {
             }
             Msg::EntryProperties {
                 revision,
+                mode,
                 requested,
                 values,
-            } => self.update_entry_properties(revision, requested, values, context),
+            } => self.update_entry_properties(revision, mode, requested, values, context),
             Msg::WindowHandle(hwnd) => {
                 if self.hwnd != hwnd {
                     self.preview.clear_shell();

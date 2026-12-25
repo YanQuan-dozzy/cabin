@@ -343,8 +343,8 @@ pub(crate) fn enumerate_into(
 ) -> PortResult<()> {
     cancel.check()?;
     let parent_bytes = pidl_bytes(id)?;
-    let parent_id = Arc::new(if *id == EntryId::Network {
-        EntryId::Network
+    let parent_id = Arc::new(if matches!(id, EntryId::Network | EntryId::RecycleBin) {
+        id.clone()
     } else {
         EntryId::from_pidl(Pidl::from_bytes(parent_bytes.clone()))
     });

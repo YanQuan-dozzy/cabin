@@ -86,9 +86,13 @@ impl ExplorerView {
             Msg::BackgroundMenuDone {
                 tab,
                 folder,
+                network_root,
                 outcome,
             } => {
-                if self.is_menu_folder(&tab, &folder) {
+                if self.is_menu_folder(&tab, &folder)
+                    && self.core.is_network() == network_root
+                    && (!network_root || self.core.selection.is_empty())
+                {
                     self.apply_background_menu_outcome(outcome, context);
                 }
             }
@@ -129,11 +133,23 @@ impl ExplorerView {
                     self.apply_item_menu_outcome(outcome, items, context);
                 }
             }
+            Msg::NetworkMenuDone { tab, items, outcome } => {
+                if !self.core.is_network() || !self.is_menu_folder(&tab, &EntryId::Network)
+                    || self.core.selected_ids() != items
+                {
+                    return;
+                }
+                match outcome {
+                    Ok(Some(action)) => self.run_network_action(action, context),
+                    Ok(None) => {}
+                    Err(error) => self.notice = Some(tr_args("无法打开右键菜单：{error}", &[("error", &error.to_string())])),
+                }
+            }
             Msg::RibbonContext(command) => self.show_ribbon_context(command, false),
             Msg::QatContext(command) => self.show_ribbon_context(Some(command), true),
             Msg::QatMenu => self.show_qat_menu(),
             Msg::ViewMenu => self.show_view_menu(context),
-            Msg::CommandMoreMenu => self.open_dropdown(self.command_bar_menu_rows()),
+            Msg::CommandMoreMenu => self.open_command_more(),
             Msg::DeleteMenu => {
                 let rows = self.delete_menu_rows();
                 self.show_ribbon_dropdown(rows, context);
@@ -190,10 +206,35 @@ impl ExplorerView {
                 }
                 let rows = match target {
                     ShellMenuTarget::Items(_) => self.item_menu_rows(),
+                    ShellMenuTarget::Background(EntryId::Network) => {
+                        if !self.is_network_background() {
+                            self.menu = None;
+                            return;
+                        }
+                        self.network_background_rows()
+                    }
                     ShellMenuTarget::Background(_) => self.background_menu_rows(),
+                    ShellMenuTarget::NavItem(item) => self.nav_menu_rows_for_target(&item),
+                    ShellMenuTarget::NetworkComputer(item) => {
+                        let Some((selected, path)) = self.network_computer().filter(|(id, _)| *id == item) else {
+                            self.menu = None;
+                            return;
+                        };
+                        self.network_menu_rows(&selected, &path)
+                    }
+                    ShellMenuTarget::ThisPcDrive(item) => {
+                        if !self.is_current_drive_target(&item) {
+                            self.menu = None;
+                            return;
+                        }
+                        self.this_pc_drive_menu_rows(&item)
+                    }
                 };
                 if let Some(menu) = &mut self.menu {
-                    menu.set_rows(rows);
+                    // 延迟到达的扩展不能让按下的「显示更多选项」在松手时变成另一项。
+                    if menu.pressed.is_none() && menu.sub_pressed.is_none() && menu.rows != rows {
+                        menu.set_rows(rows);
+                    }
                 }
             }
             Msg::ShellMenuDiscovered(entries) => {
@@ -254,6 +295,7 @@ impl ExplorerView {
                     "delete" => Msg::Delete,
                     "restore_selected" => Msg::RestoreFromRecycle { all: false },
                     "restore_all" => Msg::RestoreFromRecycle { all: true },
+                    "empty_recycle_bin" => Msg::EmptyRecycleBin,
                     "wallpaper" => Msg::SetWallpaper,
                     _ => return,
                 };
@@ -263,8 +305,7 @@ impl ExplorerView {
                 let pinned = self.quick_access_is_pinned(&path);
                 let can_remove = !pinned && self.quick_access_system_item(&path).is_some();
                 if self.uses_overlay_menus() {
-                    let rows = self.nav_menu_rows(&path, pinned, can_remove, self.tabs_visible());
-                    self.open_context_menu_here(rows);
+                    self.open_nav_folder_menu(path, can_remove, context);
                     return;
                 }
                 // 菜单必须在 UI 线程上弹：线程池线程没有可用的消息队列，
@@ -290,6 +331,9 @@ impl ExplorerView {
                     }
                 }
             }
+            Msg::NavItemMenuDone { item, outcome } => {
+                self.apply_nav_item_menu_outcome(item, outcome, context);
+            }
             Msg::NavProperties(path) => self.open_nav_properties(path, context),
             Msg::NavContext(None) => {}
             Msg::NavRecentContext(path) => {
@@ -298,6 +342,18 @@ impl ExplorerView {
             Msg::FileFavoriteContext(path) => {
                 self.show_home_file_menu(path, false, context);
             }
+            Msg::NavNetworkContext { extended } => {
+                if self.uses_overlay_menus() && !extended {
+                    self.open_network_navigation(context);
+                } else {
+                    self.classic_network_navigation(extended, context);
+                }
+            }
+            Msg::NavNetworkMenuDone(outcome) => match outcome {
+                Ok(Some(action)) => self.run_network_navigation(action, context),
+                Ok(None) => {}
+                Err(error) => self.notice = Some(tr_args("导航菜单失败：{error}", &[("error", &error.to_string())])),
+            },
             Msg::NavThisPcContext => {
                 let mapped = mapped_drives();
                 if self.uses_overlay_menus() {

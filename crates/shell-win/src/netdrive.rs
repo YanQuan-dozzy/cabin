@@ -15,10 +15,22 @@ use cabin_core::ports::{PortError, PortResult};
 use windows::Win32::Foundation::{ERROR_ALREADY_ASSIGNED, ERROR_CANCELLED, ERROR_MORE_DATA, NO_ERROR};
 use windows::Win32::NetworkManagement::WNet::{
     CONNECT_UPDATE_PROFILE, NETRESOURCEW, NET_CONNECT_FLAGS, RESOURCETYPE_DISK,
-    WNetAddConnection2W, WNetCancelConnection2W, WNetGetConnectionW,
+    WNetAddConnection2W, WNetCancelConnection2W, WNetDisconnectDialog, WNetGetConnectionW,
 };
 use windows::Win32::Storage::FileSystem::GetLogicalDrives;
 use windows::core::{PCWSTR, PWSTR};
+
+/// 导航窗格的「断开网络驱动器的连接」由系统对话框选择目标，不借用文件区选中的盘符。
+pub fn disconnect_drive_dialog(owner: isize) -> PortResult<()> {
+    let hwnd = windows::Win32::Foundation::HWND(owner as *mut core::ffi::c_void);
+    // SAFETY: 在窗口线程上以当前窗口为父窗。对话框自行处理用户的选择和取消。
+    let status = unsafe { WNetDisconnectDialog(Some(hwnd), RESOURCETYPE_DISK.0) };
+    match status {
+        NO_ERROR | ERROR_CANCELLED => Ok(()),
+        code if code.0 == u32::MAX => Ok(()),
+        code => Err(PortError::Io(std::io::Error::from_raw_os_error(code.0 as i32).to_string())),
+    }
+}
 
 /// 已占用的盘符位图（A: = bit 0）。
 fn used_drives() -> u32 {

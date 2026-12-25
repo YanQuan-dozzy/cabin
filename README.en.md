@@ -79,8 +79,8 @@ Press <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>P</kbd> to open the command pale
 
 | Feature | What you can do |
 | --- | --- |
-| [Navigation](docs/guide.en.md#3-browsing-and-navigation) | Drag a tab into a new window, complete local or network paths in the address bar, and browse Quick access, Gallery, Libraries, the Recycle Bin, and WSL. |
-| [Views and panes](docs/guide.en.md#4-views-sorting-and-panes) | Save views, sort order, grouping, and column layouts per folder. Filter on multiple columns, preview images and media, page through PDFs, and edit writable metadata. |
+| [Navigation](docs/guide.en.md#3-browsing-and-navigation) | Drag a tab into a new window, complete local or network paths in the address bar, and browse Quick access, Gallery, Libraries, the Recycle Bin, and WSL. The navigation pane, This PC, and the Network page have full context menus. |
+| [Views and panes](docs/guide.en.md#4-views-sorting-and-panes) | Save views, sort order, grouping, and column layouts per folder. Filter on multiple columns, preview images and media, page through PDFs, read Office document text when no system preview is installed, and edit writable metadata. |
 | [File operations](docs/guide.en.md#5-file-operations) | Track or cancel queued copies, moves, and deletions. Drag and drop files, work with ZIP, 7z, and TAR archives, and review undoable changes on the activity timeline. |
 | File tools | Compare file hashes, inspect NTFS alternate data streams, and apply rules to move files or change attributes. |
 | [Shell integration](docs/guide.en.md#7-menus-and-shell-integration) | Customize context menus and use Open with, the default terminal, Windows sharing, and taskbar jump lists. |
@@ -122,7 +122,7 @@ cd cabin
 cargo run -p cabin
 ```
 
-The first build downloads about 170 MB of Windows App SDK runtime packages. You can also double-click `run.bat` for a debug build or use `.\run.ps1 -Release` for a release build. Both scripts close any running Cabin instances first.
+The first build downloads about 170 MB of Windows App SDK runtime packages. You can also double-click `run.bat` for a debug build or use `.\run.ps1 -Release` for a release build. Both scripts close any running Cabin instances first and retry twice if the linker temporarily cannot write `cabin.exe`.
 
 <details>
 <summary><strong>Development and packaging</strong> · Project layout, tests, and packages</summary>

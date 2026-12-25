@@ -172,9 +172,9 @@ impl ExplorerView {
                     continue;
                 };
                 let on_press = sender.clone().callback(move |info: PointerEventInfo| {
-                    if layout == RowLayout::List && tokens.family.is_win11()
-                        && info.is_middle_button_pressed
-                    {
+                    // 列表 / 内容两种流式视图都接中键：Win11 观感开后台标签，
+                    // Win10 观感开新窗口（由 `middle_open` 分派），不能只在一种观感下生效。
+                    if info.is_middle_button_pressed {
                         Msg::RowMiddle { index }
                     } else if info.is_right_button_pressed {
                         Msg::RowContext {

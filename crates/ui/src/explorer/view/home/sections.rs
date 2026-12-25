@@ -24,16 +24,19 @@ impl ExplorerView {
         }
         // content_width 已扣 list_inset。Win10 标题靠左，仅给卡片补回这段缩进。
         let indent = if win11 { 0.0 } else { tokens.list_inset };
-        let inset = if win11 { tokens.list_inset + tokens.icon_gap * 4.0 } else { tokens.icon_gap };
+        let inset = if win11 { tokens.icon_gap * 4.0 } else { tokens.icon_gap };
         let available = (self.content_width() - inset - tokens.scroll_overlay_gutter()).max(0.0);
-        let (columns, tile_width) = home_tile_layout(available, &tokens);
+        let (columns, tile_width, content) = quick_access_layout(available, self.core.view_mode(), &tokens);
+        // 主页平铺按等宽列居中，内容行占整列。Win10 保持原有固定列距。
+        let slot = if win11 { GridLength::STAR } else { GridLength::Pixel(tile_width) };
         let cards: Vec<_> = places
             .iter()
             .enumerate()
             .map(|(index, place)| {
                 keyed(
                     Self::nav_key(&place.path),
-                    self.home_tile(sender, place)
+                    self.home_tile(sender, place, content)
+                        .max_width(tile_width)
                         .grid_row((index / columns) as i32)
                         .grid_column((index % columns) as i32)
                         .tooltip(place.path.to_string_lossy()),
@@ -41,7 +44,7 @@ impl ExplorerView {
             })
             .collect();
         let grid = Grid::new()
-            .columns(vec![GridLength::Pixel(tile_width); columns])
+            .columns(vec![slot; columns])
             .rows(vec![GridLength::Auto; cards.len().div_ceil(columns)])
             .column_spacing(tokens.icon_gap)
             .row_spacing(tokens.hairline_width)

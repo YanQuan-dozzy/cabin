@@ -1,5 +1,6 @@
 //! Win11 命令栏的线条图标，全部用同一个画布坐标系以统一视觉中心。
 
+use cabin_core::view_mode::ViewMode;
 use windows_reactor::{
     Border, Canvas, Color, CornerRadius, Ellipse, HorizontalAlignment, Line, Rectangle, Thickness,
     VerticalAlignment, View,
@@ -18,7 +19,17 @@ pub enum CommandIcon {
     Share,
     Delete,
     Sort,
-    /// 回收站「还原」：左向回弯箭头。
+    GridView,
+    GroupBy,
+    NetworkPlace,
+    Undo,
+    Wrench,
+    MoreOptions,
+    NewTab,
+    NewWindow,
+    FormatDrive,
+    Pin,
+    /// 回收站「还原」：叠放的项目与回弯箭头。
     Restore,
     Filter,
     /// 「搜索选项」：放大镜加左下角的强调色小齿轮点，与普通筛选区分。
@@ -26,11 +37,29 @@ pub enum CommandIcon {
     /// 「关闭搜索」：强调色交叉。
     CloseSearch,
     View,
+    Tiles,
+    Content,
+    NavigationPane,
+    Compact,
+    ItemCheckboxes,
+    FileExtensions,
+    HiddenItems,
     More,
     Preview { active: bool },
     Details { active: bool },
     Wallpaper,
     ChevronDown,
+}
+
+impl CommandIcon {
+    /// 主页的按钮与菜单共用两种布局图标。
+    pub fn home_layout(mode: ViewMode) -> Self {
+        match mode {
+            ViewMode::Content => Self::Content,
+            ViewMode::Tiles => Self::Tiles,
+            _ => Self::View,
+        }
+    }
 }
 
 /// 用主题颜色绘制命令图标。原生线条与形状不经过 XAML 路径字符串转换。
@@ -122,22 +151,109 @@ pub fn command_icon(kind: CommandIcon, enabled: bool, tokens: &Tokens) -> View {
             mark([10.9, 13.0], [14.2, 16.3]),
             mark([14.2, 16.3], [17.5, 13.0]),
         ],
+        CommandIcon::GridView => vec![
+            frame.outline([1.5, 1.5, 6.5, 6.5], 2.0, body),
+            frame.outline([12.0, 1.5, 6.5, 6.5], 2.0, body),
+            frame.outline([1.5, 12.0, 6.5, 6.5], 2.0, body),
+            frame.outline([12.0, 12.0, 6.5, 6.5], 2.0, body),
+        ],
+        CommandIcon::GroupBy => {
+            let mut parts = Vec::new();
+            for y in [2.0, 12.0] {
+                parts.extend(frame.lines(&[
+                    [5.0, y], [2.8, y], [2.0, y + 1.0], [2.0, y + 5.0], [2.8, y + 6.0], [5.0, y + 6.0],
+                ], accent));
+                parts.push(line([7.0, y + 1.0], [18.5, y + 1.0]));
+                parts.push(line([7.0, y + 5.0], [18.5, y + 5.0]));
+            }
+            parts
+        }
+        CommandIcon::NetworkPlace => vec![
+            frame.outline([1.0, 1.0, 14.0, 10.0], 2.0, body),
+            line([17.5, 4.0], [17.5, 12.0]), line([17.5, 12.0], [16.5, 13.0]),
+            line([16.5, 13.0], [5.0, 13.0]), line([10.0, 13.0], [10.0, 15.0]),
+            line([0.5, 17.0], [7.0, 17.0]), line([13.0, 17.0], [19.5, 17.0]),
+            frame.outline([6.5, 15.0, 7.0, 4.5], 1.5, accent),
+        ],
+        CommandIcon::Undo => {
+            let mut parts = frame.lines(&[
+                [3.0, 7.0], [9.0, 2.0], [11.5, 1.0], [14.5, 1.0], [17.0, 2.5],
+                [18.0, 5.0], [18.0, 7.5], [17.0, 9.5], [5.5, 19.0],
+            ], accent);
+            parts.extend(frame.lines(&[[3.0, 1.0], [3.0, 7.0], [9.0, 7.0]], accent));
+            parts
+        }
+        CommandIcon::Wrench => frame.lines(&[
+            [18.0, 3.5], [14.5, 7.0], [12.5, 6.5], [12.0, 4.5], [15.5, 1.0],
+            [12.0, 1.0], [9.5, 2.5], [8.5, 5.0], [8.5, 8.0], [1.0, 15.5],
+            [1.0, 18.0], [2.0, 19.0], [4.5, 19.0], [12.0, 11.5], [15.0, 11.5],
+            [17.5, 10.0], [19.0, 7.5], [19.0, 4.5], [18.0, 3.5],
+        ], body),
+        CommandIcon::NewTab => {
+            let mut parts = vec![
+                frame.outline([4.0, 1.5, 14.5, 14.5], 2.5, body),
+                mark([8.0, 12.0], [14.5, 5.5]), mark([9.0, 5.5], [14.5, 5.5]),
+                mark([14.5, 5.5], [14.5, 11.0]),
+            ];
+            parts.extend(frame.lines(&[
+                [4.0, 4.0], [2.5, 4.0], [1.5, 5.0], [1.5, 17.0], [3.0, 18.5],
+                [15.0, 18.5], [16.0, 17.5], [16.0, 16.0],
+            ], body));
+            parts
+        }
+        CommandIcon::NewWindow | CommandIcon::MoreOptions => {
+            let mut parts = frame.lines(&[
+                [9.0, 2.0], [4.0, 2.0], [2.0, 4.0], [2.0, 16.0], [4.0, 18.0],
+                [16.0, 18.0], [18.0, 16.0], [18.0, 11.0],
+            ], body);
+            parts.extend(frame.lines(&[[12.0, 2.0], [18.0, 2.0], [18.0, 8.0]], accent));
+            if matches!(kind, CommandIcon::MoreOptions) {
+                parts.push(mark([11.5, 8.5], [18.0, 2.0]));
+                parts.extend(frame.lines(&[[2.0, 10.0], [8.0, 10.0], [10.0, 12.0], [10.0, 18.0]], body));
+            } else {
+                parts.push(mark([9.0, 11.0], [18.0, 2.0]));
+            }
+            parts
+        }
+        CommandIcon::FormatDrive => {
+            let mut parts = vec![
+                frame.outline([0.5, 10.0, 19.0, 7.5], 2.0, body),
+                frame.dot([15.5, 13.8], 1.7, body),
+                frame.ring([6.0, 3.0], 9.0, accent),
+                mark([6.0, 3.5], [10.0, 3.5]),
+            ];
+            parts.extend(frame.lines(&[[7.5, 0.5], [4.5, 3.5], [7.5, 6.5]], accent));
+            parts
+        }
+        CommandIcon::Pin => {
+            let mut parts = frame.lines(&[
+                [1.8, 9.5], [8.0, 7.0], [10.5, 1.3], [12.0, 1.0], [19.0, 8.0],
+                [18.7, 9.5], [13.0, 12.0], [10.5, 18.2], [1.8, 9.5],
+            ], accent);
+            parts.push(line([0.5, 19.5], [6.0, 14.0]));
+            parts
+        }
         CommandIcon::Restore => vec![
-            // 箭头：向左上回弯，尾巴垂到下方，读起来就是"放回原处"。
-            line([2.8, 7.0], [7.6, 2.4]),
-            line([2.8, 7.0], [7.6, 11.6]),
-            line([2.8, 7.0], [11.4, 7.0]),
-            line([11.4, 7.0], [14.6, 7.0]),
-            line([14.6, 7.0], [17.2, 9.6]),
-            line([17.2, 9.6], [17.2, 13.8]),
-            line([17.2, 13.8], [14.6, 16.4]),
-            line([14.6, 16.4], [8.2, 16.4]),
+            line([6.0, 1.5], [14.0, 1.5]),
+            line([14.0, 1.5], [16.0, 3.5]),
+            line([16.0, 3.5], [16.0, 14.0]),
+            line([16.0, 14.0], [14.0, 16.0]),
+            line([14.0, 16.0], [4.0, 16.0]),
+            line([18.5, 5.0], [18.5, 16.5]),
+            line([18.5, 16.5], [16.5, 18.5]),
+            line([16.5, 18.5], [7.0, 18.5]),
+            mark([5.0, 3.0], [1.8, 6.0]),
+            mark([1.8, 6.0], [5.0, 9.0]),
+            mark([2.0, 6.0], [10.0, 6.0]),
+            mark([10.0, 6.0], [12.0, 8.0]),
+            mark([12.0, 8.0], [12.0, 11.0]),
+            mark([12.0, 11.0], [10.0, 13.0]),
+            mark([10.0, 13.0], [4.0, 13.0]),
         ],
-        CommandIcon::Filter => vec![
-            line([2.5, 5.0], [17.5, 5.0]),
-            line([5.5, 10.0], [14.5, 10.0]),
-            mark([8.0, 15.0], [12.0, 15.0]),
-        ],
+        CommandIcon::Filter => frame.lines(&[
+            [1.0, 2.5], [19.0, 2.5], [12.0, 10.5], [12.0, 18.0],
+            [8.0, 16.0], [8.0, 10.5], [1.0, 2.5],
+        ], body),
         CommandIcon::SearchOptions => vec![
             frame.ring([4.5, 3.0], 10.0, body),
             line([12.4, 10.9], [17.2, 15.7]),
@@ -148,13 +264,75 @@ pub fn command_icon(kind: CommandIcon, enabled: bool, tokens: &Tokens) -> View {
             mark([15.4, 4.6], [4.6, 15.4]),
         ],
         CommandIcon::View => vec![
-            frame.dot([3.3, 5.2], 1.9, accent),
-            line([6.7, 5.2], [17.0, 5.2]),
-            frame.dot([3.3, 10.0], 1.9, accent),
-            line([6.7, 10.0], [17.0, 10.0]),
-            frame.dot([3.3, 14.8], 1.9, accent),
-            line([6.7, 14.8], [17.0, 14.8]),
+            line([1.0, 4.3], [19.0, 4.3]),
+            line([1.0, 8.1], [19.0, 8.1]),
+            line([1.0, 11.9], [19.0, 11.9]),
+            line([1.0, 15.7], [19.0, 15.7]),
         ],
+        CommandIcon::Tiles => vec![
+            frame.outline([0.5, 2.5, 7.5, 6.0], 2.0, body),
+            frame.outline([0.5, 11.5, 7.5, 6.0], 2.0, body),
+            line([10.5, 4.5], [19.5, 4.5]),
+            line([10.5, 13.5], [19.5, 13.5]),
+        ],
+        CommandIcon::Content => vec![
+            frame.outline([1.0, 1.0, 6.0, 5.0], 1.8, body),
+            frame.outline([1.0, 7.5, 6.0, 5.0], 1.8, body),
+            frame.outline([1.0, 14.0, 6.0, 5.0], 1.8, body),
+            line([9.5, 3.0], [18.5, 3.0]),
+            line([9.5, 9.5], [17.0, 9.5]),
+            line([9.5, 16.0], [18.5, 16.0]),
+        ],
+        CommandIcon::NavigationPane => vec![
+            frame.outline([0.5, 2.5, 19.0, 15.0], 3.0, body),
+            frame.outline([0.5, 2.5, 7.5, 15.0], 2.0, accent),
+        ],
+        CommandIcon::Compact => vec![
+            mark([4.5, 0.5], [4.5, 7.5]),
+            mark([1.0, 4.0], [4.5, 7.5]),
+            mark([4.5, 7.5], [8.0, 4.0]),
+            mark([4.5, 19.5], [4.5, 12.5]),
+            mark([1.0, 16.0], [4.5, 12.5]),
+            mark([4.5, 12.5], [8.0, 16.0]),
+            line([11.0, 4.0], [19.5, 4.0]),
+            line([11.0, 8.0], [19.5, 8.0]),
+            line([11.0, 12.0], [19.5, 12.0]),
+            line([11.0, 16.0], [19.5, 16.0]),
+        ],
+        CommandIcon::ItemCheckboxes => {
+            let tick = color(tokens.palette.menu_background);
+            vec![
+                frame.outline([0.5, 1.0, 10.0, 7.0], 2.0, body),
+                frame.fill([1.0, 5.0, 9.0, 4.0], tick),
+                frame.outline([0.5, 4.0, 18.0, 14.0], 2.0, body),
+                frame.fill([7.5, 8.0, 12.5, 12.0], tick),
+                frame.fill([8.5, 9.0, 11.0, 10.5], accent),
+                frame.line([10.5, 14.0], [13.0, 16.5], tick),
+                frame.line([13.0, 16.5], [17.5, 11.5], tick),
+            ]
+        }
+        CommandIcon::FileExtensions => {
+            let mut page = frame.lines(&[
+                [3.5, 1.0], [11.5, 1.0], [17.0, 6.5], [17.0, 19.0],
+                [3.5, 19.0], [3.5, 1.0],
+            ], body);
+            page.extend([
+                line([11.5, 1.0], [11.5, 6.5]),
+                line([11.5, 6.5], [17.0, 6.5]),
+                mark([6.0, 8.5], [9.0, 8.5]),
+                mark([7.5, 8.5], [7.5, 16.5]),
+                mark([6.0, 16.5], [9.0, 16.5]),
+            ]);
+            page
+        }
+        CommandIcon::HiddenItems => {
+            let mut eye = frame.lines(&[
+                [0.5, 10.5], [2.0, 7.0], [5.5, 4.5], [10.0, 3.5],
+                [14.5, 4.5], [18.0, 7.0], [19.5, 10.5],
+            ], body);
+            eye.push(frame.ring([6.0, 7.0], 8.0, body));
+            eye
+        }
         CommandIcon::More => vec![
             frame.dot([4.8, 10.0], 2.3, body),
             frame.dot([10.0, 10.0], 2.3, body),
@@ -179,10 +357,10 @@ pub fn command_icon(kind: CommandIcon, enabled: bool, tokens: &Tokens) -> View {
             let detail_ink = if active { accent } else { body };
             vec![
                 frame.outline([1.5, 4.0, 17.0, 12.0], 1.8, body),
-                frame.line([8.0, 4.5], [8.0, 15.5], detail_ink),
-                frame.line([10.5, 7.5], [16.0, 7.5], detail_ink),
-                frame.line([10.5, 10.0], [16.0, 10.0], detail_ink),
-                frame.line([10.5, 12.5], [14.5, 12.5], detail_ink),
+                frame.line([12.0, 4.5], [12.0, 15.5], detail_ink),
+                mark([13.6, 7.5], [16.8, 7.5]),
+                mark([13.6, 10.0], [16.8, 10.0]),
+                mark([13.6, 12.5], [16.8, 12.5]),
             ]
         }
         CommandIcon::Wallpaper => vec![
@@ -214,6 +392,10 @@ struct IconFrame {
 }
 
 impl IconFrame {
+    fn lines(&self, points: &[[f64; 2]], ink: Color) -> Vec<View> {
+        points.windows(2).map(|pair| self.line(pair[0], pair[1], ink)).collect()
+    }
+
     fn line(&self, [x1, y1]: [f64; 2], [x2, y2]: [f64; 2], ink: Color) -> View {
         Line::new()
             .x1(x1 * self.scale)

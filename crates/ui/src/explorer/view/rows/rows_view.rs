@@ -2,7 +2,7 @@ use super::*;
 
 impl ExplorerView {
     pub(in crate::explorer) fn rows(&self, context: &mut ViewContext<Self>, row: i32, layout: RowLayout) -> View {
-        let tokens = self.theme.tokens;
+        let tokens = self.details_tokens();
         let has_header = layout == RowLayout::Details;
         let wheel = self.file_pane_wheel(context);
         // 空态 / 错误 / 加载占位都在列头下面（表体本身跨两行，不能直接塞进第 0 行）。

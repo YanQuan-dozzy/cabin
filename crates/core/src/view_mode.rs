@@ -47,6 +47,9 @@ impl ViewMode {
         Self::Content,
     ];
 
+    /// Win11 主页只切换快速访问的排布，搜索结果仍使用完整的视图清单。
+    pub const HOME: [ViewMode; 2] = [Self::Tiles, Self::Content];
+
     pub fn is_available(self, _family: ThemeFamily) -> bool {
         // 26300 起两个观感都有 8 档。保留参数是为了以后真出现差异时只改这一处。
         true

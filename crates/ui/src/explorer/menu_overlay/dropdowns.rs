@@ -24,6 +24,12 @@ impl ExplorerView {
     /// 「文件夹优先 / 文件优先 / 混合排列」原先各自是命令栏「…」里的一级项，原生放在
     /// 「排序」下拉顶部，这里同步归位（与 QAT 三枚按钮读同一份 `settings.folder_order`）。
     pub(in crate::explorer) fn sort_menu_rows(&self) -> Vec<MenuRow> {
+        if self.theme.family().is_win11() && self.is_this_pc() && !self.core.is_searching() {
+            let mut rows = this_pc::sort_rows(self.core.settings.this_pc_order);
+            rows.push(MenuRow::separator());
+            rows.push(MenuRow::submenu("分组依据", self.group_menu_rows()));
+            return rows;
+        }
         let spec = self.core.sort_spec();
         let kind = self.core.folder_kind();
         let order = self.core.settings.folder_order;
@@ -92,6 +98,9 @@ impl ExplorerView {
     /// Win11 26H2 的子菜单把八个原生键全部列出（对照「排序 → 分组依据」截图）；
     /// Win10 沿用四个常用键 + 「更多…」。
     pub(in crate::explorer) fn group_menu_rows(&self) -> Vec<MenuRow> {
+        if self.theme.family().is_win11() && self.is_this_pc() && !self.core.is_searching() {
+            return this_pc::group_rows(self.core.settings.this_pc_order);
+        }
         let mut rows = vec![
             MenuRow::item("(无)", MenuCommand::Group(None))
                 .radio(self.core.group_by().is_none()),
@@ -112,7 +121,7 @@ impl ExplorerView {
         rows
     }
 
-    /// 「显示」子菜单：导航窗格与三个显示开关。
+    /// 「显示」子菜单：导航窗格与四个显示开关。
     ///
     /// 原生 24H2 / 26300 把这几项收在「查看 → 显示」里，导航窗格不在顶层；
     /// 抽成纯函数是为了钉住顺序与勾选状态（菜单行没有独立的窗口测试）。
@@ -245,6 +254,36 @@ impl ExplorerView {
         )
     }
 
+    /// 主页把布局、互斥的右侧窗格各列为一组，两组可以同时有圆点。
+    pub(in crate::explorer) fn home_view_rows(
+        current: ViewMode,
+        settings: &Settings,
+        preview: bool,
+    ) -> Vec<MenuRow> {
+        let mut rows: Vec<_> = ViewMode::HOME.into_iter()
+            .map(|mode| MenuRow::item(mode.label(), MenuCommand::View(mode)).radio(mode == current))
+            .collect();
+        // 只在主页分组，普通目录沿用连续的五项开关。
+        let mut show = Vec::new();
+        for row in Self::view_show_rows(settings) {
+            if matches!(&row, MenuRow::Item(item) if matches!(
+                item.command, Some(MenuCommand::ToggleCompact | MenuCommand::ToggleCheckboxes)
+            )) {
+                show.push(MenuRow::separator());
+            }
+            show.push(row);
+        }
+        rows.extend([
+            MenuRow::separator(),
+            MenuRow::item("详细信息窗格", MenuCommand::ToggleDetailsPane)
+                .radio(settings.details_pane && !preview),
+            MenuRow::item("预览窗格", MenuCommand::TogglePreviewPane).radio(preview),
+            MenuRow::separator(),
+            MenuRow::submenu("显示", show),
+        ]);
+        rows
+    }
+
     /// 查看菜单：视图档位 + 两个窗格开关 + 「显示」子菜单。
     ///
     /// 对照 26300 原图：视图项带圆点（当前档）；「详细信息窗格 / 预览窗格」直接列在档位之后，
@@ -286,6 +325,50 @@ impl ExplorerView {
                     .radio(self.home_type_filter == filter)
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn home_view_groups_layout_panes_and_show_without_losing_toggle_state() {
+        let settings = Settings {
+            details_pane: true,
+            nav_pane: true,
+            compact: false,
+            checkboxes: false,
+            show_known_extensions: true,
+            show_hidden: false,
+            ..Settings::default()
+        };
+        let rows = ExplorerView::home_view_rows(ViewMode::Tiles, &settings, false);
+        let [MenuRow::Item(tiles), MenuRow::Item(content), MenuRow::Separator,
+            MenuRow::Item(details), MenuRow::Item(preview), MenuRow::Separator,
+            MenuRow::Item(show)] = rows.as_slice() else { panic!("主页查看菜单分组") };
+        assert_eq!(tiles.command, Some(MenuCommand::View(ViewMode::Tiles)));
+        assert_eq!(content.command, Some(MenuCommand::View(ViewMode::Content)));
+        assert_eq!(details.command, Some(MenuCommand::ToggleDetailsPane));
+        assert_eq!(preview.command, Some(MenuCommand::TogglePreviewPane));
+        assert_eq!([tiles.mark, content.mark, details.mark, preview.mark],
+            [MenuMark::Radio, MenuMark::None, MenuMark::Radio, MenuMark::None]);
+        assert_eq!(show.label, tr("显示"));
+        let [MenuRow::Item(nav), MenuRow::Separator, MenuRow::Item(compact), MenuRow::Separator,
+            MenuRow::Item(boxes), MenuRow::Item(extensions), MenuRow::Item(hidden)] =
+            show.children.as_slice() else { panic!("主页显示菜单分组") };
+        assert_eq!([nav.mark, compact.mark, boxes.mark, extensions.mark, hidden.mark],
+            [MenuMark::Check, MenuMark::None, MenuMark::None, MenuMark::Check, MenuMark::None]);
+        assert_eq!(crate::menu::step(&show.children, Some(0), true), Some(2));
+        assert_eq!(crate::menu::step(&show.children, Some(2), true), Some(4));
+
+        let marks = |preview| ExplorerView::home_view_rows(ViewMode::Content, &Settings::default(), preview)
+            .into_iter().filter_map(|row| match row {
+                MenuRow::Item(item) if item.mark == MenuMark::Radio => item.command,
+                _ => None,
+            }).collect::<Vec<_>>();
+        assert_eq!(marks(false), [MenuCommand::View(ViewMode::Content)]);
+        assert_eq!(marks(true), [MenuCommand::View(ViewMode::Content), MenuCommand::TogglePreviewPane]);
     }
 }
 

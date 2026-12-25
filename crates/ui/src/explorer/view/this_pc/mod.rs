@@ -17,11 +17,8 @@ pub(in crate::explorer) use helpers::*;
 mod layout_tests {
     use super::*;
 
-    /// 百度网盘 / 夸克网盘注册进「此电脑」的是带目录路径的 `Device` 快捷方式；
-    /// Win10 观感要挡住它，同时保留普通用户文件夹、盘符和没有路径的命名空间设备。
-    #[test]
-    fn cloud_namespace_shortcuts_are_distinguished_from_user_folders_and_drives() {
-        let place = |name: &str, location: EntryId, kind: ThisPcKind| ThisPcPlace {
+    fn this_pc_place(name: &str, location: EntryId, kind: ThisPcKind) -> ThisPcPlace {
+        ThisPcPlace {
             name: name.to_string(),
             icon_location: location.clone(),
             location,
@@ -29,23 +26,57 @@ mod layout_tests {
             tile_description: None,
             can_disconnect_media: false,
             cloud: cabin_core::cloud::CloudTraits::LOCAL,
-        };
+        }
+    }
+
+    /// 百度网盘 / 夸克网盘注册进「此电脑」的是带目录路径的 `Device` 快捷方式；
+    /// Win10 观感要挡住它，同时保留普通用户文件夹、盘符和没有路径的命名空间设备。
+    #[test]
+    fn cloud_namespace_shortcuts_are_distinguished_from_user_folders_and_drives() {
         let path = |text: &str| EntryId::from(PathBuf::from(text));
-        assert!(ExplorerView::is_this_pc_cloud_shortcut(&place(
+        assert!(ExplorerView::is_this_pc_cloud_shortcut(&this_pc_place(
             "百度网盘", path(r"D:\baidunetdisk"), ThisPcKind::Device,
         )));
-        assert!(ExplorerView::is_this_pc_cloud_shortcut(&place(
+        assert!(ExplorerView::is_this_pc_cloud_shortcut(&this_pc_place(
             "夸克网盘", path(r"D:\quark-cloud-drive"), ThisPcKind::Device,
         )));
-        assert!(!ExplorerView::is_this_pc_cloud_shortcut(&place(
+        assert!(!ExplorerView::is_this_pc_cloud_shortcut(&this_pc_place(
             "本地磁盘 (C:)", path(r"C:\"), ThisPcKind::Device,
         )));
-        assert!(!ExplorerView::is_this_pc_cloud_shortcut(&place(
+        assert!(!ExplorerView::is_this_pc_cloud_shortcut(&this_pc_place(
             "文档", path(r"D:\Users\me\Documents"), ThisPcKind::Folder,
         )));
-        assert!(!ExplorerView::is_this_pc_cloud_shortcut(&place(
+        assert!(!ExplorerView::is_this_pc_cloud_shortcut(&this_pc_place(
             "手机", EntryId::ThisPc, ThisPcKind::Device,
         )));
+    }
+
+    #[test]
+    fn hide_cloud_also_hides_registered_cloud_shortcuts_in_win11_look() {
+        let path = |text: &str| EntryId::from(PathBuf::from(text));
+        let cloud = this_pc_place("百度网盘", path(r"D:\baidunetdisk"), ThisPcKind::Device);
+        // Win11 观感默认与原生一致地显示；勾了「隐藏云存储位置」才收起。
+        assert!(!ExplorerView::hidden_this_pc_cloud_shortcut(&cloud, true, false));
+        assert!(ExplorerView::hidden_this_pc_cloud_shortcut(&cloud, true, true));
+        // Win10 观感本来就不列这类入口。
+        assert!(ExplorerView::hidden_this_pc_cloud_shortcut(&cloud, false, false));
+        assert!(ExplorerView::hidden_this_pc_cloud_shortcut(&cloud, false, true));
+
+        // 盘符、用户文件夹、没有路径的命名空间设备在任何组合下都保留。
+        for place in [
+            this_pc_place("本地磁盘 (C:)", path(r"C:\"), ThisPcKind::Device),
+            this_pc_place("文档", path(r"D:\Users\me\Documents"), ThisPcKind::Folder),
+            this_pc_place("手机", EntryId::ThisPc, ThisPcKind::Device),
+        ] {
+            for win11 in [false, true] {
+                for hide_cloud in [false, true] {
+                    assert!(
+                        !ExplorerView::hidden_this_pc_cloud_shortcut(&place, win11, hide_cloud),
+                        "{place:?} win11={win11} hide_cloud={hide_cloud} 被误藏",
+                    );
+                }
+            }
+        }
     }
 
     #[test]

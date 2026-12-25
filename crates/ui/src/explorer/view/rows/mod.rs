@@ -24,6 +24,43 @@ mod tests {
     use super::*;
     use windows_reactor::test::{Mutation, RealizationRequest, RealizedContainer, RecordingAdapter, Runtime};
 
+    #[test]
+    fn icon_names_wrap_at_the_inner_width_and_ellipsize_after_two_lines() {
+        use windows_reactor::test::{PropertyId, PropertyValue};
+        let row = Row {
+            name: "第8组-图书管理系统实验报告VeryLongFileName.docx".into(),
+            ..Row::empty()
+        };
+        for family in [ThemeFamily::Win10, ThemeFamily::Win11] {
+            let tokens = cabin_ui_kit::Tokens::for_family(family).with_compact_layout();
+            let layout = tokens.icon_cell_layout(ViewMode::MediumIcons, false);
+            let events = IconCellEvents {
+                press: Callback::new(|_| {}),
+                released: Callback::new(|_| {}),
+                enter: Callback::new(|_| {}),
+                exit: Callback::new(|_| {}),
+                drag_items: None,
+                drop: None,
+                edit: None,
+            };
+            let mut adapter = RecordingAdapter::new();
+            adapter.record_batches(true);
+            let mut runtime = Runtime::new(adapter);
+            runtime.update(icon_cell_view(&row, &tokens, layout, IconCellState::default(), events));
+            let label = runtime.adapter().batches().iter().flatten().find_map(|change| match change {
+                Mutation::SetProperties { set, .. } if set.iter().any(|p| p.id == PropertyId::Text) => Some(set),
+                _ => None,
+            }).expect("图标下方的文件名");
+            let value = |id| label.iter().find(|p| p.id == id).map(|p| &p.value);
+            let width = layout.width - 2.0 * (layout.padding + tokens.hairline_width + layout.gutter);
+            assert_eq!(value(PropertyId::MaxWidth), Some(&PropertyValue::F64(width)));
+            assert_eq!(value(PropertyId::LineHeight), Some(&PropertyValue::F64(tokens.icon_name_line_height())));
+            assert_eq!(value(PropertyId::MaxLines), Some(&PropertyValue::I32(2)));
+            assert!(matches!(value(PropertyId::TextWrapping), Some(PropertyValue::Enum { variant: "Wrap", .. })));
+            assert!(matches!(value(PropertyId::TextTrimming), Some(PropertyValue::Enum { variant: "CharacterEllipsis", .. })));
+        }
+    }
+
     /// 纵向四种行布局都按「胶囊 + 行距」固定容器高度；横向列表按整列宽固定容器宽度。
     /// 两者都要写进原生虚拟源，滚动范围才不会随空容器的异步填充反复变化。
     #[test]

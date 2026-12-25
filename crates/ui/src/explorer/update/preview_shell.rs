@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use super::super::*;
+use cabin_core::preview::DocumentFallback;
 use cabin_shell_win::preview_window::PreviewWindow;
 
 impl ExplorerView {
@@ -46,7 +47,11 @@ impl ExplorerView {
                         pdf.page_count = image.page_count;
                         pdf.image = Some(image);
                     }
-                    Err(error) => pdf.error = Some(tr_args("无法预览 PDF：{error}", &[("error", &error.to_string())])),
+                    Err(error) => {
+                        tracing::debug!(%error, "无法渲染 PDF 页面");
+                        // 只让本页显示占位文案，仍允许用户翻回可读的页面。
+                        pdf.failed = true;
+                    }
                 }
             }
             _ => {}
@@ -124,26 +129,35 @@ impl ExplorerView {
 
     fn fallback_shell_preview(&mut self, error: PortError, context: &ComponentContext<Self>) {
         self.preview.clear_shell();
-        tracing::debug!(%error, "系统文档预览未加载");
-        match &self.preview.content {
-            PreviewContent::Shell { path, pdf_fallback: true } => {
+        let PreviewContent::Shell { path, fallback } = &self.preview.content else {
+            return;
+        };
+        if *fallback != DocumentFallback::None {
+            tracing::debug!(%error, "系统文档预览未加载，尝试内置预览");
+        }
+        let path = path.clone();
+        match *fallback {
+            DocumentFallback::Pdf => {
                 self.preview.content = PreviewContent::Pdf(PreviewPdf {
-                    path: path.clone(),
+                    path,
                     page: 0,
                     page_count: 0,
                     image: None,
-                    error: None,
+                    failed: false,
                 });
                 self.load_pdf_page(0, context);
             }
-            PreviewContent::Shell { .. } => {
-                let hint = match error {
-                    PortError::Unsupported(what) => what.to_string(),
-                    error => tr_args("无法加载预览：{error}", &[("error", &error.to_string())]),
-                };
-                self.preview.content = PreviewContent::Message(hint);
+            DocumentFallback::Office(kind) => {
+                let generation = self.preview.request_generation;
+                self.preview.content = PreviewContent::Loading;
+                self.preview.task = Some(context.spawn_background(move |cancel| Msg::PreviewText {
+                    generation,
+                    result: cabin_shell_win::office_preview::read(&path, kind, || cancel.is_cancelled())
+                        .map(|doc| (doc, None)),
+                }));
             }
-            _ => {}
+            DocumentFallback::Thumbnail => self.load_preview_image(EntryId::from(path.as_path()), context),
+            DocumentFallback::None => self.preview.content = PreviewContent::failed(error),
         }
     }
 
@@ -161,7 +175,7 @@ impl ExplorerView {
         }
         pdf.page = index;
         pdf.image = None;
-        pdf.error = None;
+        pdf.failed = false;
         let path = pdf.path.clone();
         // 生成两倍像素的位图，普通与高 DPI 窗口共用图像。
         let width = ((pane_width - 2.0 * tokens.preview_padding) * 2.0).round() as u32;

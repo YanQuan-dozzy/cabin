@@ -315,9 +315,13 @@ impl ExplorerView {
         if record_history && location == EntryId::Network {
             self.ribbon_tab = RibbonTab::Network;
         }
-        let title = title.unwrap_or_else(|| {
-            if location == EntryId::Network { "网络" } else { "此电脑" }.to_string()
-        });
+        let title = if location == EntryId::RecycleBin {
+            tr("回收站").to_string()
+        } else {
+            title.unwrap_or_else(|| {
+                tr(if location == EntryId::Network { "网络" } else { "此电脑" }).to_string()
+            })
+        };
         if let Some(tab) = self.core.tabs.active_mut() {
             if record_history {
                 tab.navigate(location.clone(), title);
@@ -380,6 +384,11 @@ impl ExplorerView {
         // 回收站有自己的原生默认列（原位置 / 删除日期）：进入时套用并按文件夹记住。
         if location == EntryId::RecycleBin {
             self.enter_recycle_bin_columns();
+            // 大回收站枚举可能较慢，地址栏和搜索范围要先切到正确的位置。
+            self.virtual_address = Some("shell:RecycleBinFolder".into());
+            self.virtual_crumbs = vec![(tr("回收站").into(), EntryId::RecycleBin)];
+        } else {
+            self.leave_recycle_bin_columns();
         }
         // 虚拟位置没有文件系统通知；上一目录的监听必须显式丢掉。
         self.watch = None;

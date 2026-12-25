@@ -695,7 +695,7 @@ impl ExplorerView {
                                 ribbon_column(vec![ribbon_button(
                                     "还原所有项目",
                                     RibbonIcon::Symbol(IconRef::Refresh),
-                                    true,
+                                    self.recycle_actions_enabled(),
                                     false,
                                     RibbonButtonKind::Small,
                                     visual("还原所有项目"),
@@ -711,7 +711,7 @@ impl ExplorerView {
                         ribbon_button(
                             "清空回收站",
                             RibbonIcon::Symbol(IconRef::Delete),
-                            true,
+                            self.recycle_actions_enabled(),
                             false,
                             RibbonButtonKind::Large,
                             visual("清空回收站"),

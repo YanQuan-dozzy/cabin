@@ -180,7 +180,7 @@ impl ColumnSet {
         Self::default()
     }
 
-    /// 回收站的出厂列集合：名称 / 原位置 / 删除日期 / 类型 / 大小。
+    /// Win10 回收站及旧版设置使用的五列布局。
     ///
     /// 与普通目录分开：`OriginalLocation` / `DateDeleted` 在别处永远是空的，
     /// 把这两列塞进全局默认会让所有目录多出两条空列。
@@ -190,6 +190,17 @@ impl ColumnSet {
             ColumnId::DateDeleted,
             ColumnId::Type,
             ColumnId::Size,
+        ])
+    }
+
+    /// Win11 回收站把大小放在项目类型之前，末列显示文件修改时间。
+    pub fn recycle_bin_win11() -> Self {
+        Self::from_order([
+            ColumnId::OriginalLocation,
+            ColumnId::DateDeleted,
+            ColumnId::Size,
+            ColumnId::Type,
+            ColumnId::DateModified,
         ])
     }
 

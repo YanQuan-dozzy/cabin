@@ -1,7 +1,6 @@
 //! 回收站：还原与清空。
 //!
-//! 还原的关键是**回到原位置**：回收站里的项已经不记得原路径了，原路径保存在
-//! `System.Recycle.DeletedFrom` 属性里。所以每个项要读一次该属性，再把它移回去。
+//! 还原时使用 `System.Recycle.DeletedFrom` 记录的原目录，名称由命名空间项提供。
 //! 目标位置已被占用时由 `IFileOperation` 走标准的冲突处理（保留两者 / 覆盖）。
 //!
 //! 清空用 `SHEmptyRecycleBinW`：它负责每卷的 `$Recycle.Bin`，比自己删目录安全得多
@@ -34,7 +33,7 @@ pub(crate) fn restore(owner: isize, items: &[EntryId]) -> PortResult<usize> {
     if items.is_empty() {
         return Err(PortError::NotFound);
     }
-    let operation = fileop::create_operation(owner, FILEOPERATION_FLAGS::default())?;
+    let operation = fileop::create_operation_inner(owner, FILEOPERATION_FLAGS::default())?;
 
     let key = deleted_from_key()?;
     let mut queued = 0usize;
@@ -45,8 +44,8 @@ pub(crate) fn restore(owner: isize, items: &[EntryId]) -> PortResult<usize> {
             // 没有原位置属性（不是回收站项，或属性被清掉）——跳过而不是整批失败。
             continue;
         };
-        let parent = origin.parent().ok_or(PortError::NotFound)?;
-        let destination: IShellItem = com::item(&EntryId::from_path(parent))?;
+        // DeletedFrom 是「原位置」目录，盘根也有效。再取 parent 会多退一级。
+        let destination: IShellItem = com::item(&EntryId::from_path(origin.as_path()))?;
         // SAFETY: 两项都在 STA 线程上有效；新名字传 null，冲突交给 Shell。
         unsafe {
             operation
@@ -96,7 +95,8 @@ pub(crate) fn restore_deleted(owner: isize, items: &[EntryId]) -> PortResult<usi
         .filter_map(|entry| {
             let item: IShellItem = com::item(&entry.id).ok()?;
             let item2: IShellItem2 = item.cast().ok()?;
-            let origin = deleted_from(&item2, &key)?;
+            // 撤销栈记完整路径，DeletedFrom 只含目录，需拼回这一项的名称再比较。
+            let origin = deleted_from(&item2, &key)?.join(entry.name());
             Some(Candidate {
                 id: entry.id.clone(),
                 origin,
@@ -110,7 +110,7 @@ pub(crate) fn restore_deleted(owner: isize, items: &[EntryId]) -> PortResult<usi
         return Err(PortError::Unsupported("回收站里找不到这些项目"));
     }
 
-    let operation = fileop::create_operation(owner, FILEOPERATION_FLAGS::default())?;
+    let operation = fileop::create_operation_inner(owner, FILEOPERATION_FLAGS::default())?;
 
     let mut queued = 0usize;
     for (_, candidate) in &matches {
@@ -146,7 +146,7 @@ pub(crate) fn restore_deleted(owner: isize, items: &[EntryId]) -> PortResult<usi
 struct Candidate {
     /// 回收站命名空间里的项 id（不是 `$R` 路径）。
     id: EntryId,
-    /// `System.Recycle.DeletedFrom` 记录的原路径。
+    /// 原目录与项名组成的完整路径。
     origin: PathBuf,
     /// 删除时间（`System.Recycle.DateDeleted`）。同一原路径被删过多次时挑最近一次。
     deleted: Option<SystemTime>,

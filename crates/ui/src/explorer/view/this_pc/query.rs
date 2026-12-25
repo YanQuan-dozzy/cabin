@@ -13,15 +13,26 @@ impl ExplorerView {
             && place.location.as_path().is_some_and(|path| !is_drive_root(path))
     }
 
-    /// 当前观感是否隐藏这个网盘快捷方式：只影响 Win10 观感（Win11 观感另有导航树口径）。
-    fn hidden_this_pc_cloud_shortcut(&self, place: &ThisPcPlace) -> bool {
-        !self.theme.tokens.family.is_win11() && Self::is_this_pc_cloud_shortcut(place)
+    /// 这个网盘快捷方式在当前观感 / 设置下是否隐藏。
+    ///
+    /// Win10 观感本来就不列这类入口；Win11 观感默认像原生一样显示，但设置勾了
+    /// 「隐藏云存储位置」时同样收起——它们被系统登记成「设备 + 普通目录路径」，
+    /// 没有 CfAPI / 存储提供方属性，只能靠这条判定补上。
+    pub(in crate::explorer) fn hidden_this_pc_cloud_shortcut(
+        place: &ThisPcPlace,
+        win11: bool,
+        hide_cloud: bool,
+    ) -> bool {
+        Self::is_this_pc_cloud_shortcut(place) && (!win11 || hide_cloud)
     }
 
     /// 导航窗格 / 此电脑页 / 地址栏下拉共用的此电脑可见子项。
     pub(in crate::explorer) fn this_pc_visible_places(&self) -> impl Iterator<Item = &ThisPcPlace> + '_ {
-        self.this_pc_places.iter().filter(|place| {
-            !self.cloud_hidden(place.cloud) && !self.hidden_this_pc_cloud_shortcut(place)
+        let win11 = self.theme.tokens.family.is_win11();
+        let hide_cloud = self.core.settings.hide_cloud_locations;
+        self.this_pc_places.iter().filter(move |place| {
+            !self.cloud_hidden(place.cloud)
+                && !Self::hidden_this_pc_cloud_shortcut(place, win11, hide_cloud)
         })
     }
 

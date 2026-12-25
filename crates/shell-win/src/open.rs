@@ -12,7 +12,8 @@ use std::sync::OnceLock;
 
 use cabin_core::id::EntryId;
 use cabin_core::ports::{PortError, PortResult};
-use windows::Win32::Foundation::{ERROR_CANCELLED, ERROR_SUCCESS, HWND};
+use windows::Win32::Foundation::{E_ABORT, ERROR_CANCELLED, ERROR_SUCCESS, HWND};
+use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Shell::{
     OAIF_ALLOW_REGISTRATION, OPENASINFO, SEE_MASK_FLAG_NO_UI, SEE_MASK_IDLIST,
     SEE_MASK_INVOKEIDLIST, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, SHFMT_CANCEL, SHFMT_ERROR,
@@ -24,7 +25,7 @@ use windows::Win32::System::Registry::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     SPI_SETDESKWALLPAPER, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SW_SHOWNORMAL, SW_SHOW,
-    SystemParametersInfoW,
+    GetWindowThreadProcessId, SystemParametersInfoW,
 };
 use windows::core::{HRESULT, HSTRING, PCWSTR};
 
@@ -293,12 +294,17 @@ fn launch_path_verb(path: &Path, verb: &str) -> PortResult<()> {
 }
 
 fn launch_path_verb_owned(path: &Path, verb: &str, owner: isize) -> PortResult<()> {
+    execute_path_verb(path, verb, HWND(owner as *mut _))
+        .map_err(|error| PortError::Io(error.message()))
+}
+
+fn execute_path_verb(path: &Path, verb: &str, owner: HWND) -> windows::core::Result<()> {
     let file = HSTRING::from(path.to_string_lossy().as_ref());
     let verb = HSTRING::from(verb);
     let mut info = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_INVOKEIDLIST | SEE_MASK_FLAG_NO_UI,
-        hwnd: HWND(owner as *mut core::ffi::c_void),
+        hwnd: owner,
         lpVerb: PCWSTR(verb.as_ptr()),
         lpFile: PCWSTR(file.as_ptr()),
         nShow: SW_SHOW.0,
@@ -306,8 +312,28 @@ fn launch_path_verb_owned(path: &Path, verb: &str, owner: isize) -> PortResult<(
     };
 
     // SAFETY: 两个 HSTRING 在调用期间存活；`info` 的 cbSize 已按当前结构体版本填写。
-    unsafe { ShellExecuteExW(&mut info) }.map_err(|error| PortError::Io(error.message()))?;
-    Ok(())
+    unsafe { ShellExecuteExW(&mut info) }
+}
+
+/// 从发起窗口的 UI 线程调用盘根的系统「属性」命令。
+///
+/// 属性扩展可能在命令返回后仍需要窗口消息。关闭时的激活和焦点切换也应留在
+/// 主窗口线程，不能把无主属性页交给短期线程池任务。
+pub fn open_drive_properties(drive: &Path, owner: isize) -> PortResult<()> {
+    let window = HWND(owner as *mut _);
+    // SAFETY: 只查询窗口所属线程。已销毁的窗口返回 0，同样不能作为 owner。
+    if owner == 0 || unsafe { GetWindowThreadProcessId(window, None) != GetCurrentThreadId() } {
+        return Err(PortError::Unsupported("窗口尚未就绪"));
+    }
+    drive_properties_result(execute_path_verb(drive, "properties", window))
+}
+
+fn drive_properties_result(result: windows::core::Result<()>) -> PortResult<()> {
+    match result {
+        Err(error) if error.code() == HRESULT::from_win32(ERROR_CANCELLED.0)
+            || error.code() == E_ABORT => Ok(()),
+        other => other.map_err(crate::com::map_error),
+    }
 }
 
 /// 把文件夹 / 程序 / 快捷方式固定到「开始」菜单（Files 的 `PinToStartAction`）。
@@ -717,6 +743,29 @@ pub(crate) fn is_console_host(guid: &str) -> bool {
 mod tests {
     use super::*;
     use cabin_core::id::Pidl;
+
+    #[test]
+    fn drive_properties_require_an_owner_before_invoking_the_shell() {
+        assert!(matches!(
+            open_drive_properties(Path::new(r"C:\"), 0),
+            Err(PortError::Unsupported(_))
+        ));
+    }
+
+    #[test]
+    fn drive_properties_close_quietly_but_keep_real_errors() {
+        use windows::Win32::Foundation::E_ACCESSDENIED;
+        use windows::core::Error;
+
+        assert!(drive_properties_result(Ok(())).is_ok());
+        for code in [HRESULT::from_win32(ERROR_CANCELLED.0), E_ABORT] {
+            assert!(drive_properties_result(Err(Error::from_hresult(code))).is_ok());
+        }
+        assert!(matches!(
+            drive_properties_result(Err(Error::from_hresult(E_ACCESSDENIED))),
+            Err(PortError::AccessDenied)
+        ));
+    }
 
     /// 商店搜索链接：FileExt 不带点、空扩展名不生成链接、特殊字符要转义。
     #[test]

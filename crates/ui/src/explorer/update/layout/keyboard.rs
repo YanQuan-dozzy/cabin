@@ -17,7 +17,7 @@ impl ExplorerView {
         let alt = modifiers.contains(InputModifiers::ALT);
 
         // Ctrl+Shift+1..8 切视图。原生在空目录里也生效，所以放在"有没有条目"之前。
-        // 26300 起两族都有 8 档（含「内容」），这里不再需要按观感忽略档位。
+        // 保持数字键的原始含义，主页接受的档位由核心层限制。
         if let Some(mode) = view_mode_for_shortcut(key, modifiers) {
             self.switch_view(mode, context);
             return;

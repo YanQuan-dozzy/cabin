@@ -190,20 +190,133 @@ fn link_icon(path: &std::path::Path, px: u32) -> PortResult<IconBitmap> {
     let index = info.iIcon as u32;
     let overlay = index >> 24;
     if px > 32 && (1..=15).contains(&overlay) {
-        let list_size = if px > 48 { SHIL_JUMBO } else { SHIL_EXTRALARGE };
-        // SAFETY: 高字节为一基角标号，低 24 位为图标索引。GetIcon 返回独立副本。
-        let larger = unsafe {
-            SHGetImageList::<IImageList>(list_size as i32).and_then(|list| {
-                list.GetIcon((index & 0x00ff_ffff) as i32, ILD_TRANSPARENT.0 | (overlay << 8))
-            })
+        let base = (index & 0x00ff_ffff) as i32;
+        let larger = if px > 48 {
+            match image_list_icon(base, overlay as u8, SHIL_JUMBO as i32) {
+                // 旧式小图标在 jumbo 列表里是 48px 组合图原样贴在 256px 画布左上角，
+                // 并未放大；直接交出去在图标格子里只剩一小块。改取 48px 组合图并放大，
+                // 与资源管理器对旧图标的表现一致。
+                Some(bitmap) if !legacy_jumbo(&bitmap) => Some(bitmap),
+                _ => image_list_icon(base, overlay as u8, SHIL_EXTRALARGE as i32)
+                    .map(|small| upscale_icon(&small, px)),
+            }
+        } else {
+            image_list_icon(base, overlay as u8, SHIL_EXTRALARGE as i32)
         };
-        if let Some(bitmap) = larger.ok().and_then(|icon| take_hicon(icon).ok()) {
+        if let Some(bitmap) = larger {
             // SAFETY: 大图已取到，释放 SHGetFileInfoW 的小图副本。
             unsafe { let _ = DestroyIcon(info.hIcon); }
             return Ok(bitmap);
         }
     }
     take_hicon(info.hIcon)
+}
+
+/// 从系统图像列表取「基础图标索引 + 叠加角标」的合成图。失败返回 `None`。
+fn image_list_icon(index: i32, overlay: u8, list: i32) -> Option<IconBitmap> {
+    // SAFETY: 高字节为一基角标号，低 24 位为图标索引。GetIcon 返回独立副本。
+    let icon = unsafe {
+        SHGetImageList::<IImageList>(list).and_then(|images| {
+            images.GetIcon(index, ILD_TRANSPARENT.0 | ((overlay as u32) << 8))
+        })
+    };
+    icon.ok().and_then(|icon| take_hicon(icon).ok())
+}
+
+/// `SHIL_JUMBO` 返回的 256px 位图是否只是把旧式小图标贴在左上角。
+///
+/// 没有 256px 资源的图标，jumbo 列表不会放大它，只把约 48px 的组合图贴在画布左上角；
+/// 且这枚小图会随进程 DPI 感知缩放（125% 时约 55×49px），所以不能写死 48px 边界，
+/// 按「内容包围盒相对画布足够小、且贴着左上角」判定。正常 256px 图标（有高清资源的
+/// 快捷方式）会铺满画布，不会命中。
+fn legacy_jumbo(bitmap: &IconBitmap) -> bool {
+    if bitmap.width < 96 || bitmap.height < 96 {
+        return false;
+    }
+    let (width, height) = (bitmap.width as usize, bitmap.height as usize);
+    let (mut left, mut top, mut right, mut bottom) = (width, height, 0usize, 0usize);
+    for y in 0..height {
+        for x in 0..width {
+            if bitmap.pixels[(y * width + x) * 4 + 3] == 0 {
+                continue;
+            }
+            left = left.min(x);
+            top = top.min(y);
+            right = right.max(x + 1);
+            bottom = bottom.max(y + 1);
+        }
+    }
+    if right == 0 || bottom == 0 {
+        return false;
+    }
+    let small = right <= width * 2 / 3 && bottom <= height * 2 / 3;
+    let anchored = left <= width / 4 && top <= height / 4;
+    small && anchored
+}
+
+/// 把旧式小图标放大到请求边长（上限 256px）。
+///
+/// 在预乘 alpha 空间做双线性插值再还原直通 alpha，避免透明边缘混入黑色产生色边；
+/// 放大倍数通常为 2–5（48 → 96/192/256），与 Shell 自己放大旧图标的观感一致。
+fn upscale_icon(bitmap: &IconBitmap, px: u32) -> IconBitmap {
+    let edge = px.clamp(1, 256);
+    let (sw, sh) = (bitmap.width as usize, bitmap.height as usize);
+    let (dw, dh) = (edge as usize, edge as usize);
+    if sw == 0 || sh == 0 || bitmap.pixels.len() < sw * sh * 4 {
+        return bitmap.clone();
+    }
+    if sw == dw && sh == dh {
+        return bitmap.clone();
+    }
+    let sample = |x: usize, y: usize| -> [f32; 4] {
+        let offset = (y.min(sh - 1) * sw + x.min(sw - 1)) * 4;
+        let pixel = &bitmap.pixels[offset..offset + 4];
+        let alpha = pixel[3] as f32 / 255.0;
+        [
+            pixel[0] as f32 * alpha,
+            pixel[1] as f32 * alpha,
+            pixel[2] as f32 * alpha,
+            pixel[3] as f32,
+        ]
+    };
+    let mut pixels = vec![0u8; dw * dh * 4];
+    let scale_x = sw as f32 / dw as f32;
+    let scale_y = sh as f32 / dh as f32;
+    for y in 0..dh {
+        let fy = ((y as f32 + 0.5) * scale_y - 0.5).max(0.0);
+        let y0 = fy.floor() as usize;
+        let y1 = (y0 + 1).min(sh - 1);
+        let ty = fy - y0 as f32;
+        for x in 0..dw {
+            let fx = ((x as f32 + 0.5) * scale_x - 0.5).max(0.0);
+            let x0 = fx.floor() as usize;
+            let x1 = (x0 + 1).min(sw - 1);
+            let tx = fx - x0 as f32;
+            let (p00, p10) = (sample(x0, y0), sample(x1, y0));
+            let (p01, p11) = (sample(x0, y1), sample(x1, y1));
+            let mut blended = [0f32; 4];
+            for (channel, value) in blended.iter_mut().enumerate() {
+                let top = p00[channel] * (1.0 - tx) + p10[channel] * tx;
+                let bottom = p01[channel] * (1.0 - tx) + p11[channel] * tx;
+                *value = top * (1.0 - ty) + bottom * ty;
+            }
+            let alpha = blended[3].clamp(0.0, 255.0);
+            let offset = (y * dw + x) * 4;
+            if alpha > 0.0 {
+                let ratio = alpha / 255.0;
+                for channel in 0..3 {
+                    pixels[offset + channel] =
+                        (blended[channel] / ratio).round().clamp(0.0, 255.0) as u8;
+                }
+            }
+            pixels[offset + 3] = alpha.round() as u8;
+        }
+    }
+    IconBitmap {
+        width: edge,
+        height: edge,
+        pixels,
+    }
 }
 
 /// 不需要访问实际文件，按扩展名取系统小图标或大图标。
@@ -717,5 +830,53 @@ mod tests {
         let mut pixels = vec![7, 8, 9, 0];
         unpremultiply(&mut pixels);
         assert_eq!(pixels, vec![0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn legacy_jumbo_requires_small_content_anchored_top_left() {
+        let canvas = |width: u32, height: u32, art: &[(u32, u32)]| {
+            let mut pixels = vec![0u8; (width * height * 4) as usize];
+            for &(x, y) in art {
+                let offset = ((y * width + x) * 4) as usize;
+                pixels[offset..offset + 4].copy_from_slice(&[10, 20, 30, 255]);
+            }
+            IconBitmap { width, height, pixels }
+        };
+        // 旧式 48px 组合图贴在 256 画布左上角 = 旧图标
+        assert!(legacy_jumbo(&canvas(256, 256, &[(0, 9), (43, 47)])));
+        // DPI 感知下同一枚旧图会放大到约 55×49，仍是左上角小图
+        assert!(legacy_jumbo(&canvas(256, 256, &[(0, 11), (54, 59)])));
+        // 画布本身不够大、或内容铺开/偏离左上角，都不算旧图标
+        assert!(!legacy_jumbo(&canvas(48, 48, &[(0, 0)])));
+        assert!(!legacy_jumbo(&canvas(256, 256, &[(0, 0), (180, 180)])));
+        assert!(!legacy_jumbo(&canvas(256, 256, &[(0, 0), (172, 10)])));
+        assert!(!legacy_jumbo(&canvas(256, 256, &[(80, 80), (100, 100)])));
+        let mut faint = canvas(256, 256, &[(0, 0)]);
+        faint.pixels[(200 * 256 + 200) * 4 + 3] = 1;
+        assert!(!legacy_jumbo(&faint), "低 alpha 边缘像素也算内容");
+    }
+
+    #[test]
+    fn upscale_icon_fills_requested_edge_and_keeps_straight_alpha_color() {
+        let mut pixels = Vec::with_capacity(48 * 48 * 4);
+        for _ in 0..48 * 48 {
+            pixels.extend_from_slice(&[200, 100, 50, 128]);
+        }
+        let source = IconBitmap { width: 48, height: 48, pixels };
+        let scaled = upscale_icon(&source, 192);
+        assert_eq!((scaled.width, scaled.height), (192, 192));
+        assert_eq!(scaled.pixels.len(), 192 * 192 * 4);
+        // 直通色经预乘插值再还原后不应变暗，也不应被透明区的黑色污染
+        let offset = (96 * 192 + 96) * 4;
+        let pixel = &scaled.pixels[offset..offset + 4];
+        assert_eq!(pixel[3], 128);
+        assert!(
+            pixel[0].abs_diff(200) <= 1
+                && pixel[1].abs_diff(100) <= 1
+                && pixel[2].abs_diff(50) <= 1,
+            "直通色被插值改变：{pixel:?}"
+        );
+        // 已经是目标尺寸就不重采样
+        assert_eq!(upscale_icon(&scaled, 192).pixels, scaled.pixels);
     }
 }

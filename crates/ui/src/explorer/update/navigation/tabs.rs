@@ -128,6 +128,22 @@ impl ExplorerView {
         self.open_explorer_window(Startup::from(input), context);
     }
 
+    /// 在指定位置（含虚拟位置）开新窗口：导航窗格「此电脑」行的「在新窗口中打开」。
+    pub(in crate::explorer) fn open_new_window_location(
+        &mut self,
+        location: EntryId,
+        title: String,
+        context: &ComponentContext<Self>,
+    ) {
+        self.open_explorer_window(
+            Startup {
+                tab: Some(StartupTab::Location { location, title }),
+                ..Startup::default()
+            },
+            context,
+        );
+    }
+
     pub(super) fn open_explorer_window(&mut self, startup: Startup, context: &ComponentContext<Self>) {
         if !context.open_window_with_result::<ExplorerView>(startup, |result| {
             result.err().map(|error| {

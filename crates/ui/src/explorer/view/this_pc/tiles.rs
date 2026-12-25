@@ -187,7 +187,7 @@ impl ExplorerView {
         } else {
             this_pc_icon_and_text(icon, edge, label.max_lines(1).into(), &tokens)
         };
-        let height = if device {
+        let height = if device || !self.this_pc_order().grouped {
             tokens.this_pc_device_height
         } else {
             tokens.this_pc_tile_height
@@ -278,6 +278,8 @@ impl ExplorerView {
     ) -> View {
         let tokens = self.theme.tokens;
         let selected = self.this_pc_selected.as_ref() == Some(location);
+        let menu_target = selected && self.window_active && !tokens.high_contrast
+            && self.menu.as_ref().is_some_and(|menu| menu.targets_drive(location));
         let hovered = self.this_pc_hover.as_ref() == Some(location);
         let drop_hovered = self.drop_hover.as_ref() == Some(location);
         let sender = context.sender();
@@ -333,7 +335,7 @@ impl ExplorerView {
             .width(width)
             // 大字号下卷名、容量条与可用空间可能高于默认格子，按同排最高内容分配高度。
             .min_height(height)
-            .corner_radius(CornerRadius::uniform(tokens.corner_radius))
+            .corner_radius(CornerRadius::uniform(if menu_target { tokens.hairline_width } else { tokens.corner_radius }))
             .automation_name(if selected { tr_args("{label}，已选中", &[("label", label)]) } else { label.to_string() })
             .automation_help_text(tr("按 Enter 打开。按菜单键查看操作"))
             .is_tab_stop(true)
@@ -347,6 +349,8 @@ impl ExplorerView {
             .border_thickness(Thickness::uniform(tokens.hairline_width))
             .border_brush(color(if drop_hovered {
                 tokens.palette.accent
+            } else if menu_target {
+                tokens.palette.text_primary
             } else {
                 row_selection_border(selected && self.window_active, &tokens)
             }))

@@ -32,6 +32,24 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     #[test]
+    fn only_fluent_home_content_uses_full_width_folder_rows() {
+        use super::{ViewMode, quick_access_layout};
+        use cabin_core::ThemeFamily;
+        use cabin_ui_kit::Tokens;
+
+        let fluent = Tokens::for_family(ThemeFamily::Win11);
+        let classic = Tokens::for_family(ThemeFamily::Win10);
+        for width in [150.0, 1000.0] {
+            assert_eq!(quick_access_layout(width, ViewMode::Content, &fluent), (1, width, true));
+            assert_eq!(quick_access_layout(width, ViewMode::Content, &classic),
+                quick_access_layout(width, ViewMode::Tiles, &classic));
+        }
+        assert_eq!(quick_access_layout(1000.0, ViewMode::Tiles, &fluent),
+            (3, fluent.home_tile_width, false));
+        assert!(fluent.with_compact_layout().home_tile_height < fluent.home_tile_height);
+    }
+
+    #[test]
     fn recent_file_content_is_measured_outside_the_button_template() {
         use super::{Callback, Image, recent_file_row_win10};
         use windows_reactor::test::{ObjectType, RecordingAdapter, RelationId, Runtime};

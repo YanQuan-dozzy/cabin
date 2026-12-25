@@ -152,6 +152,11 @@ pub(in crate::explorer) fn resizable_header(
 ) -> View {
     let label_color = header_text_color(visual.inactive, tokens);
     let label = header_label(title.text, direction, label_color, tokens);
+    let left = if column == 0 {
+        tokens.name_header_padding(title.checkbox.is_some())
+    } else {
+        tokens.details_column_padding
+    };
     let content: View = match title.checkbox {
         Some(checkbox) => StackPanel::new()
             .orientation(Orientation::Horizontal)
@@ -169,7 +174,7 @@ pub(in crate::explorer) fn resizable_header(
     let text_cell = Border::new()
         // 透明底让整格（文字右侧的空白也算）都能点排序。
         .background(color(cabin_ui_kit::Rgba::argb(0, 0, 0, 0)))
-        .padding(Thickness::xy(tokens.details_column_padding, 0.0))
+        .padding(Thickness::new(left, 0.0, tokens.details_column_padding, 0.0))
         .content(content)
         // 列头拖动排序要捕获指针：移出表头后仍要继续收到移动与松手。
         .capture_pointer_on_press(true)
@@ -251,6 +256,36 @@ pub(in crate::explorer) fn resizable_header(
                 )),
         )
         .into()
+}
+
+pub(super) fn details_column_label(column: ColumnId, tokens: &cabin_ui_kit::Tokens) -> &'static str {
+    if column == ColumnId::Type && tokens.recycle_bin_columns {
+        "项目类型"
+    } else {
+        column_label(column)
+    }
+}
+
+#[test]
+fn recycle_bin_uses_native_column_boundaries_and_type_header_only_on_win11() {
+    let normal = cabin_ui_kit::Tokens::for_family(cabin_core::ThemeFamily::Win11);
+    let tokens = normal.recycle_bin_details();
+    let mut edge = tokens.list_inset;
+    let edges = [
+        tokens.automatic_details_name_width(0.0), tokens.col_origin_width,
+        tokens.col_deleted_width, tokens.col_size_width, tokens.col_type_width, tokens.col_date_width,
+    ].map(|width| {
+        edge += width;
+        edge
+    });
+    assert_eq!(edges, [302.0, 602.0, 802.0, 902.0, 1052.0, 1232.0]);
+    assert_eq!(tokens.name_header_padding(false) + tokens.list_inset, 40.0);
+    let (before, gap) = tokens.details_name_spacing();
+    assert_eq!(tokens.list_inset + before + tokens.details_row_icon_size + gap, 51.0);
+    assert_eq!(details_column_label(ColumnId::Type, &tokens), "项目类型");
+    assert_eq!(details_column_label(ColumnId::Type, &normal), "类型");
+    let classic = cabin_ui_kit::Tokens::for_family(cabin_core::ThemeFamily::Win10);
+    assert_eq!(details_column_label(ColumnId::Type, &classic.recycle_bin_details()), "类型");
 }
 
 pub(in crate::explorer) fn column_label(column: ColumnId) -> &'static str {

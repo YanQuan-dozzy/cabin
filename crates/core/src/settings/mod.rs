@@ -73,6 +73,11 @@ pub struct Settings {
     pub compact: bool,
     /// 日期列 / 详情 / 属性里的时间只显示年月日，不显示时:分。
     pub date_only: bool,
+    /// 详细信息列的大小按量级自动换算成 MB / GB；关闭则全部用整数 KB。
+    ///
+    /// 默认开：达到 1 MB / 1 GB 后显示「1.00 MB」「1.50 GB」，不再把大文件写成
+    /// 一串 KB 数字。小文件（不足 1 MB）始终沿用整数 KB 向上取整。
+    pub auto_size_units: bool,
     /// 文件夹与文件的相对位置（文件夹优先 / 文件优先 / 混合）。
     ///
     /// 全局显示设置，不跟着标签或目录视图走（原生也是全局开关）。
@@ -97,6 +102,8 @@ pub struct Settings {
     /// 默认关：与 Explorer 一致，装着 OneDrive 就显示 OneDrive。打开后只去掉导航窗格、
     /// 此电脑、快速访问与列卷菜单里的入口，不卸载、不阻止地址栏直接打开。
     pub hide_cloud_locations: bool,
+    /// Win11「此电脑」独有的容量排序与设备分组。
+    pub this_pc_order: crate::this_pc::ThisPcOrder,
     /// 是否在资源管理器右键菜单里加入 Cabin（写入当前用户注册表项）。
     ///
     /// 设置文件里只记最近一次请求的状态，实际是否已注册以注册表为准：
@@ -186,6 +193,7 @@ impl Default for Settings {
             delete_confirm: false,
             compact: false,
             date_only: false,
+            auto_size_units: true,
             folder_order: FolderOrder::FoldersFirst,
             default_view: ViewMode::Details,
             default_sort: SortSpec::default(),
@@ -196,6 +204,7 @@ impl Default for Settings {
             nav_libraries: false,
             nav_expand: true,
             hide_cloud_locations: false,
+            this_pc_order: Default::default(),
             explorer_context_menu: false,
             menu_text: false,
             menu_send_to: true,
@@ -712,6 +721,29 @@ mod tests {
         assert!(toggled.date_only);
         toggled.set_toggle(Toggle::DateOnly, false);
         assert!(!toggled.date_only);
+    }
+
+    /// 大小自动换算单位：默认开，能落盘、读回、切换。
+    #[test]
+    fn auto_size_units_round_trips_through_the_settings_file() {
+        let settings = Settings::default();
+        assert!(settings.auto_size_units, "默认达到 MB / GB 后自动换算");
+        assert!(settings.toggle(Toggle::AutoSizeUnits));
+
+        let off = Settings {
+            auto_size_units: false,
+            ..Settings::default()
+        };
+        assert!(!off.toggle(Toggle::AutoSizeUnits));
+        assert!(!Settings::parse(&off.serialize()).auto_size_units);
+        // 老文件没有这一行时保持默认（自动换算）。
+        assert!(Settings::parse("# Cabin settings v2\nview=details\n").auto_size_units);
+
+        let mut toggled = Settings::default();
+        toggled.set_toggle(Toggle::AutoSizeUnits, false);
+        assert!(!toggled.auto_size_units);
+        toggled.set_toggle(Toggle::AutoSizeUnits, true);
+        assert!(toggled.auto_size_units);
     }
 
     /// v1 设置里的 `folders_first=0` 是旧实现反写出来的：读回时按默认的「文件夹优先」。

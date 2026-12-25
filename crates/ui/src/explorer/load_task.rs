@@ -81,12 +81,15 @@ fn rebase_server_shares(path: &Path, entries: Vec<Entry>) -> Vec<Entry> {
     if cabin_shell_win::unc_server_root(&path.to_string_lossy()).is_none() {
         return entries;
     }
+    let wsl = breadcrumb::is_wsl_root(path);
     let parent = Arc::new(EntryId::from_path(Arc::from(path)));
     entries
         .into_iter()
         .map(|entry| {
-            let id = EntryId::from_path(path.join(entry.name()));
-            Entry::new(id, entry.name().to_string(), Arc::clone(&parent), entry.attrs)
+            // Linux 列表和导航树共用发行版名，不能把 Shell 追加的服务器名拼进共享路径。
+            let name = if wsl { breadcrumb::wsl_distro_label(entry.name()) } else { entry.name() };
+            let id = EntryId::from_path(path.join(name));
+            Entry::new(id, name, Arc::clone(&parent), entry.attrs)
         })
         .collect()
 }
@@ -133,19 +136,17 @@ pub(super) fn load_virtual_directory(
     // 「网络」在原生里是顶层位置：地址栏只显示一段「网络」，向上不再回到桌面。
     let network = id == EntryId::Network || is_network_address(address.as_deref());
     let id = if network { EntryId::Network } else { id };
-    let title = active_host()
-        .and_then(|host| host.display_name(&id).ok())
-        .unwrap_or_else(|| {
-            if network {
-                tr("网络").to_string()
-            } else {
-                tr("此电脑").to_string()
-            }
-        });
+    let recycle_bin = id == EntryId::RecycleBin;
+    let title = if recycle_bin {
+        tr("回收站").to_string()
+    } else {
+        active_host()
+            .and_then(|host| host.display_name(&id).ok())
+            .unwrap_or_else(|| tr(if network { "网络" } else { "此电脑" }).to_string())
+    };
     let disk_parent = address.as_deref().and_then(archive_container_parent);
     // 回收站在原生里是命名空间的根：Shell 给的父级是桌面，照着走会出现「桌面」面包屑、
     // 让「向上」跑进桌面命名空间。这里把它当作根，面包屑只留它自己。
-    let recycle_bin = id == EntryId::RecycleBin;
     let parent = if recycle_bin || network {
         None
     } else {
@@ -172,7 +173,7 @@ pub(super) fn load_virtual_directory(
         Err(error) => (Vec::new(), Some(error.to_string())),
     };
     let icon_requests = collect_icon_requests(entries.iter().take_while(|_| !cancel.is_cancelled()));
-    let paste_target = !network && error.is_none()
+    let paste_target = !network && !recycle_bin && error.is_none()
         && active_host().is_some_and(|host| host.clipboard_target(&id).unwrap_or(false));
     Msg::LoadedVirtual {
         revision,
@@ -652,6 +653,22 @@ mod tests {
         assert!(entries.is_empty());
         assert!(icon_requests.is_empty());
         assert_eq!(error, Some(PortError::Cancelled.to_string()));
+    }
+
+    #[test]
+    fn wsl_root_lists_plain_distro_names_and_keeps_the_unc_target() {
+        for root in [r"\\wsl.localhost", r"\\wsl$"] {
+            let path = Path::new(root);
+            let entry = Entry::new(
+                EntryId::ThisPc,
+                format!("Ubuntu ({root})"),
+                Arc::new(EntryId::from(path)),
+                FileAttrs::DIRECTORY,
+            );
+            let entries = rebase_server_shares(path, vec![entry]);
+            assert_eq!(entries[0].name(), "Ubuntu");
+            assert_eq!(entries[0].id, EntryId::from(path.join("Ubuntu")));
+        }
     }
 
     #[test]

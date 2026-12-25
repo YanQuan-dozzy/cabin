@@ -16,7 +16,8 @@
 
 use cabin_core::ThemeFamily;
 use windows_reactor::{
-    Color, CornerRadius, ResourceOverrides, ScrollBarVisibility, Thickness, WindowBackdrop,
+    Border, Color, CornerRadius, Grid, HorizontalAlignment, ResourceOverrides, ScrollBarVisibility,
+    Thickness, VerticalAlignment, View, WindowBackdrop,
 };
 
 use crate::profile::ThemeProfile;
@@ -24,6 +25,26 @@ use crate::tokens::{Rgba, Tokens};
 
 pub fn color(value: Rgba) -> Color {
     Color::argb(value.a, value.r, value.g, value.b)
+}
+
+/// Reactor 未开放 ThemeShadow。用逐层变淡的圆角底衬模拟向下的菜单投影。
+pub fn menu_shadow((x, y): (f64, f64), (width, height): (f64, f64), tokens: &Tokens) -> View {
+    let layers: Vec<View> = [(1.0, 2.0, 14), (3.0, 4.0, 10), (5.0, 5.0, 8),
+        (7.0, 6.0, 6), (10.0, 7.0, 4), (13.0, 8.0, 3), (16.0, 9.0, 2)]
+        .into_iter()
+        .map(|(spread, offset, alpha)| {
+            Border::new()
+                .horizontal_alignment(HorizontalAlignment::Left)
+                .vertical_alignment(VerticalAlignment::Top)
+                .margin(Thickness::new(x - spread, y + offset - spread, 0.0, 0.0))
+                .width(width + spread * 2.0)
+                .height(height + spread * 2.0)
+                .corner_radius(tokens.menu_corner_radius + spread)
+                .background(color(Rgba::argb(alpha, 0, 0, 0)))
+                .into()
+        })
+        .collect();
+    Grid::new().children(layers).into()
 }
 
 /// Mica 需要系统与所选外观都支持。Win10 19045 下即使强制 Win11 外观也用纯色底。

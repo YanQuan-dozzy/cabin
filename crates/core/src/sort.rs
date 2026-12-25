@@ -67,6 +67,9 @@ pub enum SortKey {
 }
 
 impl SortKey {
+    /// 网络发现只为每个设备提供名称和类型。平铺、详细信息与两种菜单共用这些键。
+    pub const NETWORK_KEYS: &'static [Self] = &[Self::Name, Self::Type];
+
     /// 该列的默认方向：日期/大小从大到小才符合直觉，名称从 A 到 Z。
     pub fn default_direction(self) -> SortDirection {
         match self {
@@ -586,8 +589,8 @@ pub fn compare_entries(a: &Entry, b: &Entry, spec: &SortSpec, names: &dyn NameOr
             SortKey::Size => a.size.cmp(&b.size),
             SortKey::Type => names
                 .compare(
-                    a.icon_key.network_category.as_deref().or(a.extension()).unwrap_or(""),
-                    b.icon_key.network_category.as_deref().or(b.extension()).unwrap_or(""),
+                    a.shell_type.as_deref().or(a.icon_key.network_category.as_deref()).or(a.extension()).unwrap_or(""),
+                    b.shell_type.as_deref().or(b.icon_key.network_category.as_deref()).or(b.extension()).unwrap_or(""),
                 ),
             // 路径列：先比父目录，再比名称——两个键都要参与方向翻转，否则同一目录里
             // 降序只翻了「父目录」这个恒等键，名称仍是升序（用户看到的是"点了没反应"）。

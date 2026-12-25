@@ -8,6 +8,15 @@ impl ExplorerView {
         if !mode.is_available(self.theme.family()) || mode == self.listing_view_mode() {
             return;
         }
+        if self.core.is_win11_home() {
+            // 快速访问使用导航图标缓存，重排列时不清空目录图标或启动属性扫描。
+            self.core.set_view_mode(mode);
+            if self.core.view_mode() == mode {
+                self.load_quick_tiles(context);
+                self.persist_settings();
+            }
+            return;
+        }
         let searching = self.core.is_searching();
         if searching {
             let Some(state) = &mut self.search else { return };
@@ -158,74 +167,44 @@ impl ExplorerView {
         let location = self.core.active_location();
         let key = match location.as_deref() {
             Some(EntryId::Path(path)) => path.to_string_lossy().into_owned(),
-            Some(EntryId::RecycleBin) => RECYCLE_VIEW_KEY.to_string(),
+            Some(EntryId::RecycleBin) if self.core.is_recycle_bin() => self.core.recycle_view_key().to_string(),
             _ => return,
         };
         let view = FolderView {
             mode: self.core.view_mode(),
             sort: self.core.sort_spec(),
-            group: self.core.settings.group_by,
+            group: self.core.group_by(),
             columns: self.core.settings.columns,
             column_set: Some(self.core.settings.column_set.clone()),
         };
         self.core.settings.folder_views.remember(&key, view);
     }
 
-    /// 进入回收站：套用记住的列集合 / 列宽，首次进入用原生默认列（名称 / 原位置 /
-    /// 删除日期 / 类型 / 大小），并把进入前的列集合存起来供离开时还原。
+    /// 回收站的列集合和列宽都与普通目录隔离。刷新时沿用当前设置。
     pub(in crate::explorer) fn enter_recycle_bin_columns(&mut self) {
-        if self.recycle_columns.is_some() {
-            return;
+        if self.recycle_columns.is_none() {
+            self.recycle_columns = Some((
+                self.core.settings.column_set.clone(),
+                self.core.settings.columns,
+            ));
         }
-        let previous = self.core.settings.column_set.clone();
-        let remembered = self
-            .core
-            .settings
-            .folder_views
-            .get(RECYCLE_VIEW_KEY)
-            .cloned();
-        self.recycle_columns = Some(previous);
-        match remembered {
-            Some(view) => {
-                self.core.settings.column_set = view
-                    .column_set
-                    .unwrap_or_else(ColumnSet::recycle_bin);
-                self.core.settings.columns = view.columns;
-            }
-            None => self.core.settings.column_set = ColumnSet::recycle_bin(),
+        let view = self.core.recycle_view();
+        if let Some(columns) = view.column_set {
+            self.core.settings.column_set = columns;
         }
-        // 换列集合后，被隐藏列上的筛选条件不再有入口，顺手清掉。
+        self.core.settings.columns = view.columns;
         self.prune_hidden_column_filters();
         self.bump_rows();
     }
 
-    /// 离开回收站：先把回收站自己的列设置写进按文件夹记录，再恢复进入前的列集合，
-    /// 免得「原位置 / 删除日期」跟着跑到普通目录里。
-    ///
-    /// 这里**不按 `active_location` 找键**：后退 / 前进会先把标签位置改成目标，
-    /// 再调用加载流程；按当前位置记会把回收站的列写到目标目录名下。
+    /// 列调整发生时已按回收站自己的键保存。切标签时活动位置可能已经改变，
+    /// 此处只恢复进入前的值，避免用目标标签的视图覆盖回收站。
     pub(in crate::explorer) fn leave_recycle_bin_columns(&mut self) {
-        if self.recycle_columns.is_none() {
-            return;
+        if let Some((columns, widths)) = self.recycle_columns.take() {
+            self.core.settings.column_set = columns;
+            self.core.settings.columns = widths;
+            self.prune_hidden_column_filters();
+            self.bump_rows();
         }
-        let view = FolderView {
-            mode: self.core.view_mode(),
-            sort: self.core.sort_spec(),
-            group: self.core.settings.group_by,
-            columns: self.core.settings.columns,
-            column_set: Some(self.core.settings.column_set.clone()),
-        };
-        self.core
-            .settings
-            .folder_views
-            .remember(RECYCLE_VIEW_KEY, view);
-        // 落盘发生在还原之前：`persist_settings` 见到 stash 时会写进入前的列集合，
-        // 并跳过「把回收站的视图 / 排序写成全局默认」这一步。
-        self.persist_settings();
-        if let Some(previous) = self.recycle_columns.take() {
-            self.core.settings.column_set = previous;
-        }
-        self.prune_hidden_column_filters();
-        self.bump_rows();
     }
 }

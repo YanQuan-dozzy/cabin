@@ -20,8 +20,7 @@ pub(in crate::explorer) const VK_DIGIT_9: u32 = 0x39;
 /// `Ctrl+Shift+数字` → 视图。顺序与原生「查看」菜单一致：
 /// 1 超大图标 / 2 大图标 / 3 中图标 / 4 小图标 / 5 列表 / 6 详细信息 / 7 平铺 / 8 内容。
 ///
-/// 只做键位到视图的纯映射：某个 profile 没有这个视图（Win11 的内容视图）由调用方
-/// 用 `ViewMode::is_available` 过滤，这样映射表本身就是文档。
+/// 只做键位映射，主页的两档仍对应 7 和 8。
 pub(in crate::explorer) fn view_mode_for_shortcut(
     key: VirtualKey,
     modifiers: InputModifiers,

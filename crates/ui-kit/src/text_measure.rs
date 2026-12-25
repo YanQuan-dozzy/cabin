@@ -101,7 +101,7 @@ impl TextMeasure {
 /// XAML `TextBlock` 默认 `IsTextScaleFactorEnabled = true`，渲染时会把字体再乘这个倍率；
 /// 这里不乘的话，量出来的宽度会少一档（14px 菜单文字实际画成 15.4px、字距 10% 更宽），
 /// 紧贴文字宽度的弹层就会触发省略号。读不到时按 100% 处理，不让测量失败。
-fn system_text_scale() -> f64 {
+pub(crate) fn system_text_scale() -> f64 {
     static SCALE: OnceLock<f64> = OnceLock::new();
     *SCALE.get_or_init(|| {
         windows::UI::ViewManagement::UISettings::new()

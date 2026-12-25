@@ -72,10 +72,22 @@ pub(in crate::explorer) enum PreviewContent {
     },
     Shell {
         path: PathBuf,
-        pdf_fallback: bool,
+        fallback: cabin_core::preview::DocumentFallback,
     },
     Pdf(PreviewPdf),
     Message(String),
+}
+
+impl PreviewContent {
+    /// 预览失败是常态。系统诊断只写调试日志，窗格保留当前文件名与元数据。
+    pub(in crate::explorer) fn unsupported() -> Self {
+        Self::Message(tr("不支持预览").to_owned())
+    }
+
+    pub(in crate::explorer) fn failed(error: impl std::fmt::Display) -> Self {
+        tracing::debug!(%error, "预览不可用");
+        Self::unsupported()
+    }
 }
 
 pub(in crate::explorer) struct PreviewShellSlot {
@@ -97,7 +109,7 @@ pub(in crate::explorer) struct PreviewPdf {
     pub(in crate::explorer) page: u32,
     pub(in crate::explorer) page_count: u32,
     pub(in crate::explorer) image: Option<cabin_shell_win::pdf::PdfPagePreview>,
-    pub(in crate::explorer) error: Option<String>,
+    pub(in crate::explorer) failed: bool,
 }
 
 /// 一次预览请求：界面线程计算标题与元数据，后台解析文件或读取预览内容。
@@ -160,5 +172,20 @@ impl PreviewState {
         self.meta = None;
         self.content = PreviewContent::Empty;
         self.note = None;
+    }
+}
+
+#[test]
+fn preview_failures_never_show_system_diagnostics() {
+    for error in [
+        PortError::shell(0x80040154u32 as i32, "没有注册类"),
+        PortError::Unsupported("此文件没有系统预览处理程序"),
+        PortError::Io("读取失败".to_owned()),
+        PortError::NotText,
+    ] {
+        let PreviewContent::Message(text) = PreviewContent::failed(error) else {
+            panic!("预览不可用时应显示提示");
+        };
+        assert_eq!(text, "不支持预览");
     }
 }

@@ -210,7 +210,7 @@ impl ExplorerView {
                 .horizontal_alignment(HorizontalAlignment::Center)
                 .into()
         } else {
-            text(tr(pdf.error.as_deref().unwrap_or("正在读取 PDF…"))).into()
+            text(tr(if pdf.failed { "不支持预览" } else { "正在读取 PDF…" })).into()
         };
         let footer = if pdf.page_count > 0 {
             // 窗格收窄时为页码保留一列。按钮短到放不下文字就显示箭头，

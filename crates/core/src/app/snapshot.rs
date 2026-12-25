@@ -172,7 +172,14 @@ impl AppCore {
             let Some(patch) = lookup.get(&entry.id) else {
                 continue;
             };
+            let recycle = patch.recycle.as_ref().filter(|_| *entry.parent == EntryId::RecycleBin);
+            let size = recycle.and_then(|info| info.size).unwrap_or(entry.size);
+            let modified = recycle.and_then(|info| info.modified).unwrap_or(entry.mtime);
+            let item_type = recycle.and_then(|info| info.item_type.as_ref()).or(entry.shell_type.as_ref());
             if entry.tags == patch.tags
+                && entry.size == size
+                && entry.mtime == modified
+                && entry.shell_type.as_ref() == item_type
                 && entry.authors == patch.authors
                 && entry.title == patch.title
                 && entry.date_taken == patch.date_taken
@@ -190,7 +197,7 @@ impl AppCore {
             {
                 continue;
             }
-            *entry = Arc::new(entry.with_properties(crate::entry::EntryProperties {
+            let mut updated = entry.with_properties(crate::entry::EntryProperties {
                 tags: patch.tags.clone(),
                 authors: patch.authors.clone(),
                 title: patch.title.clone(),
@@ -206,7 +213,11 @@ impl AppCore {
                 date_deleted: patch.date_deleted,
                 extras: patch.extras.clone(),
                 sharing: patch.sharing.clone(),
-            }));
+            });
+            updated.size = size;
+            updated.mtime = modified;
+            updated.shell_type = item_type.cloned();
+            *entry = Arc::new(updated);
             changed = true;
         }
         if !changed {

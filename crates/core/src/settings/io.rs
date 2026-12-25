@@ -12,6 +12,7 @@ impl Settings {
         text.push_str(&format!("view={}\n", self.default_view.key()));
         text.push_str(&format!("sort_key={}\n", self.default_sort.key.key()));
         text.push_str(&format!("sort_dir={}\n", self.default_sort.direction.key()));
+        text.push_str(&format!("this_pc_order={}\n", self.this_pc_order.encode()));
         // 旧版本只认 `folders_first`：继续写这一行，新版本另外读 `folder_order` 的三档值。
         text.push_str(&format!(
             "folders_first={}\n",
@@ -28,6 +29,10 @@ impl Settings {
         text.push_str(&format!("delete_confirm={}\n", bool_key(self.delete_confirm)));
         text.push_str(&format!("compact={}\n", bool_key(self.compact)));
         text.push_str(&format!("date_only={}\n", bool_key(self.date_only)));
+        text.push_str(&format!(
+            "auto_size_units={}\n",
+            bool_key(self.auto_size_units)
+        ));
         text.push_str(&format!("fuzzysearch={}\n", bool_key(self.fuzzy_search)));
         text.push_str(&format!("scanbudget={}\n", self.content_scan_budget.key()));
         text.push_str(&format!("preview={}\n", bool_key(self.preview_pane)));
@@ -242,6 +247,11 @@ impl Settings {
                         settings.date_only = flag;
                     }
                 }
+                "auto_size_units" => {
+                    if let Some(flag) = parse_bool(value) {
+                        settings.auto_size_units = flag;
+                    }
+                }
                 "fuzzysearch" => {
                     if let Some(flag) = parse_bool(value) {
                         settings.fuzzy_search = flag;
@@ -266,6 +276,11 @@ impl Settings {
                 "nav_all_folders" => settings.nav_all_folders = parse_bool(value).unwrap_or(settings.nav_all_folders),
                 "nav_libraries" => settings.nav_libraries = parse_bool(value).unwrap_or(settings.nav_libraries),
                 "nav_expand" => settings.nav_expand = parse_bool(value).unwrap_or(settings.nav_expand),
+                "this_pc_order" => {
+                    if let Some(order) = crate::this_pc::ThisPcOrder::decode(value) {
+                        settings.this_pc_order = order;
+                    }
+                }
                 "hide_cloud" => {
                     settings.hide_cloud_locations =
                         parse_bool(value).unwrap_or(settings.hide_cloud_locations);

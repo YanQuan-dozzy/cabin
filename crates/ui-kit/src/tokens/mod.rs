@@ -284,6 +284,18 @@ pub struct BodyPaneWidths {
     pub side_divider: f64,
 }
 
+/// 文件网格的一格。宽高包含外边距，虚拟列表和格子内容共用这组尺寸。
+#[derive(Clone, Copy, Debug)]
+pub struct IconCellLayout {
+    pub mode: ViewMode,
+    pub network: bool,
+    pub width: f64,
+    pub height: f64,
+    pub icon_side: f64,
+    pub gutter: f64,
+    pub padding: f64,
+}
+
 /// 首选窗格宽度。拖动收起时只给恢复按钮留位置。
 #[derive(Clone, Copy, Debug)]
 pub enum PaneWidth {
@@ -490,6 +502,8 @@ pub struct Tokens {
     pub rename_edit_inset: f64,
     /// 详细信息是否使用固定列宽（Win10 原生列不撑满窗口，右侧留白）。
     pub list_columns_fixed: bool,
+    /// Win11 回收站有单独的名称列缩进和类型列标题，不能通过列宽猜测所在位置。
+    pub recycle_bin_columns: bool,
     /// 空态 / 错误文案距列表顶部的距离。原生在列表顶部约 10px，不是垂直居中
     /// （build-plan §1.9）。
     pub empty_state_top: f64,
@@ -673,6 +687,8 @@ pub struct Tokens {
     pub menu_item_padding: f64,
     /// 图标列宽度。
     pub menu_icon_size: f64,
+    /// 标记列到图标列的距离。为零时标记与图标共用一列。
+    pub menu_mark_slot: f64,
     /// 图标列与文字之间的间距。
     pub menu_icon_gap: f64,
     /// 面板圆角 / 菜单项悬停圆角。
@@ -876,6 +892,37 @@ mod tests {
         assert!(medium.1 < large.1 && large.1 < extra.1);
         assert!(tokens.icon_cell(ViewMode::SmallIcons).0 > 0.0);
         assert!(tokens.icon_cell(ViewMode::Tiles).0 > tokens.icon_cell(ViewMode::Tiles).1);
+    }
+
+    #[test]
+    fn every_icon_size_fits_two_full_name_lines_after_borders_and_spacing() {
+        let system_scale = crate::text_measure::system_text_scale();
+        for family in [ThemeFamily::Win10, ThemeFamily::Win11] {
+            for size in cabin_core::TextSize::ALL {
+                let base = Tokens::for_family(family).with_text_scale(size.scale());
+                let compact = base.with_compact_layout();
+                for mode in [
+                    ViewMode::SmallIcons, ViewMode::MediumIcons,
+                    ViewMode::LargeIcons, ViewMode::ExtraLargeIcons,
+                ] {
+                    assert!(compact.icon_cell(mode).1 < base.icon_cell(mode).1);
+                    for tokens in [base, compact] {
+                        let cell = tokens.icon_cell_layout(mode, false);
+                        let (width, height) = tokens.icon_cell(mode);
+                        let edges = 2.0 * (cell.gutter + tokens.hairline_width + cell.padding);
+                        let available = height - edges - cell.icon_side - tokens.icon_gap;
+                        let line = (tokens.icon_name_line_height() * system_scale).ceil();
+                        assert!(width - edges >= cell.icon_side);
+                        assert!(line >= (tokens.file_font_size * system_scale * 1.4).ceil());
+                        assert!(
+                            available >= 2.0 * line,
+                            "{family:?} {mode:?} {size:?} compact={}: {available} DIP 不够两行",
+                            tokens.compact,
+                        );
+                    }
+                }
+            }
+        }
     }
 
     /// Win11 大图标格子的高度要覆盖放大后的图标位与两行名称；图库与图片文件夹都用这一档。

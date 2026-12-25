@@ -14,6 +14,37 @@ use super::*;
 use crate::menu::{MenuCommand, MenuRow};
 
 #[test]
+fn recycle_folder_rows_show_zero_kb_and_the_shell_type() {
+    use cabin_core::entry::FileAttrs;
+    let mut folder = Entry::new(
+        EntryId::from_path(Path::new("C:/sample")),
+        "sample",
+        Arc::new(EntryId::RecycleBin),
+        FileAttrs::DIRECTORY,
+    );
+    folder.shell_type = Some(Arc::from("测试文件夹"));
+    let key = RowCacheKey {
+        entries: 0,
+        revision: 0,
+        assets: 0,
+        show_extensions: true,
+        show_created: false,
+        show_accessed: false,
+        show_attributes: false,
+        show_path: false,
+        compact_sizes: true,
+        auto_size_units: true,
+        folder_sizes: 0,
+    };
+    let icons = LoadedIcons::default();
+    let row = listing_row(&folder, key, &icons);
+    assert_eq!(row.size.as_ref(), "0 KB");
+    assert_eq!(row.kind.as_ref(), "测试文件夹");
+    folder.parent = Arc::new(EntryId::from_path(Path::new("C:/")));
+    assert!(listing_row(&folder, key, &icons).size.is_empty());
+}
+
+#[test]
 fn selecting_files_switches_the_ribbon_only_to_applicable_contextual_tools() {
     // 普通文件 / 文件夹没有通用「管理」页签：选区从空变非空也不抢当前页签。
     assert_eq!(

@@ -370,7 +370,11 @@ impl CacheStats {
     /// 命中率。一次都没查过时返回 `None`，免得把"还没查"显示成 0%。
     pub fn hit_rate(self) -> Option<f64> {
         let total = self.hits + self.misses;
-        (total > 0).then(|| self.hits as f64 / total as f64)
+        if total > 0 {
+            Some(self.hits as f64 / total as f64)
+        } else {
+            None
+        }
     }
 }
 

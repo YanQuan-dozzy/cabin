@@ -7,7 +7,6 @@ impl Tokens {
         self.nav_min_width = self.nav_width;
         // 两级缩进后仍容纳约 19 个拉丁字符，例如 Program Files (x86)。
         self.nav_width = 248.0;
-        self.nav_child_indent = 12.0;
         self.nav_wrap_labels = true;
     }
 
@@ -113,6 +112,9 @@ impl Tokens {
         self.row_height = half((self.row_height * 0.8).max(floor));
         self.row_gap = if self.row_gap > 0.0 { 2.0 } else { 0.0 };
         self.list_row_height = half((self.list_row_height * 0.8).max(floor));
+        if self.family.is_win11() {
+            self.home_tile_height = half((self.home_tile_height * 0.8).max(self.home_icon_size + 2.0));
+        }
         self.search_result_row_height = half(self.search_result_row_height * 0.85);
         self
     }

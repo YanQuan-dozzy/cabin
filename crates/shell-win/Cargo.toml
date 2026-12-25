@@ -11,7 +11,11 @@ license.workspace = true
 workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows = { workspace = true, features = ["Win32_System_Search", "Win32_UI_Controls"] }
+windows = { workspace = true, features = [
+    "Win32_System_Search", "Win32_UI_Controls",
+    # 系统预览处理程序缺失时，用 Windows 自带的 OPC 和 XmlLite 读取 Office 文本。
+    "Win32_Storage_Packaging_Opc", "Win32_Data_Xml_XmlLite",
+] }
 windows-core.workspace = true
 windows-collections.workspace = true
 tracing.workspace = true

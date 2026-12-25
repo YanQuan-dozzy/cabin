@@ -33,11 +33,19 @@ impl ExplorerView {
     }
     /// 复制选中项的完整路径到剪贴板（`Ctrl+Shift+C`），每行一个、带引号（与 Explorer 一致）。
     pub(in crate::explorer) fn copy_paths(&mut self, context: &ComponentContext<Self>) {
+        self.copy_paths_items(self.core.selected_ids(), context);
+    }
+
+    /// 复制指定项的完整路径；导航窗格行用同一份实现，目标不依赖当前选区。
+    pub(in crate::explorer) fn copy_paths_items(
+        &mut self,
+        items: Vec<EntryId>,
+        context: &ComponentContext<Self>,
+    ) {
         let Some(host) = self.shell.clone() else {
             self.notice = Some(tr("Shell 线程不可用，无法复制路径").to_string());
             return;
         };
-        let items = self.core.selected_ids();
         if items.is_empty() {
             self.notice = Some(tr("先选择要复制路径的项目").to_string());
             return;
@@ -123,7 +131,16 @@ impl ExplorerView {
     /// 选择器是模态的，需要自己的消息泵；放到后台线程可以避免在 Reactor 的事件回调里
     /// 嵌套消息泵造成重入（`picker.rs` 里自己初始化 STA）。
     pub(in crate::explorer) fn pick_transfer_target(&mut self, mode: ClipMode, context: &ComponentContext<Self>) {
-        let items = self.core.selected_ids();
+        self.pick_transfer_target_for(self.core.selected_ids(), mode, context);
+    }
+
+    /// 「移动到 / 复制到」指定项：导航窗格行也能把目标文件夹作为源。
+    pub(in crate::explorer) fn pick_transfer_target_for(
+        &mut self,
+        items: Vec<EntryId>,
+        mode: ClipMode,
+        context: &ComponentContext<Self>,
+    ) {
         if items.is_empty() {
             return;
         }

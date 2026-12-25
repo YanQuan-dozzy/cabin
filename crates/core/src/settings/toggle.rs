@@ -14,6 +14,8 @@ pub enum Toggle {
     Compact,
     /// 日期只显示年月日（不显示时:分）。
     DateOnly,
+    /// 详细信息列的大小按量级自动换算成 MB / GB（关闭则全部用整数 KB）。
+    AutoSizeUnits,
     RestoreTabs,
     /// 「查看 → 窗格」三项。设置窗口里单独成组，与菜单开关读写同一批字段。
     NavPane,
@@ -49,6 +51,7 @@ impl Settings {
             Toggle::System => self.show_system,
             Toggle::Compact => self.compact,
             Toggle::DateOnly => self.date_only,
+            Toggle::AutoSizeUnits => self.auto_size_units,
             Toggle::RestoreTabs => self.restore_tabs_on_start,
             Toggle::NavPane => self.nav_pane,
             Toggle::NavAllFolders => self.nav_all_folders,
@@ -79,6 +82,7 @@ impl Settings {
             Toggle::System => self.show_system = value,
             Toggle::Compact => self.compact = value,
             Toggle::DateOnly => self.date_only = value,
+            Toggle::AutoSizeUnits => self.auto_size_units = value,
             Toggle::RestoreTabs => self.restore_tabs_on_start = value,
             Toggle::NavPane => self.nav_pane = value,
             Toggle::NavAllFolders => self.nav_all_folders = value,

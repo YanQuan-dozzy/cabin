@@ -50,6 +50,7 @@ pub mod sort;
 pub mod streams;
 pub mod typeahead;
 pub mod tab;
+pub mod this_pc;
 pub mod undo;
 pub mod view_mode;
 pub mod workspace;

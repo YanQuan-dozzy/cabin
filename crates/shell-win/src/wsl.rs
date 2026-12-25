@@ -30,6 +30,7 @@ use windows::Win32::System::Registry::{
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
     IEnumIDList, SHCreateItemWithParent, SHCONTF_FOLDERS, SIGDN_FILESYSPATH, SIGDN_NORMALDISPLAY,
+    SIGDN_PARENTRELATIVE,
 };
 use windows::core::{PCWSTR, w};
 
@@ -224,45 +225,67 @@ fn enumerate(
         let Ok(child) = child else {
             continue;
         };
-        let name = com::display_name(&child, SIGDN_NORMALDISPLAY)
-            .filter(|name| !name.trim().is_empty());
-        // 有的版本对发行版给不出文件系统路径；那时按 Shell 的显示名拼，发行版目录名
-        // 与显示名在实测中一致（`Ubuntu` / `docker-desktop`）。
+        // 导航树只需要 Linux 节点下的相对名称。部分提供程序的普通显示名会附带服务器。
+        let name = com::display_name(&child, SIGDN_PARENTRELATIVE)
+            .filter(|name| !name.trim().is_empty())
+            .or_else(|| com::display_name(&child, SIGDN_NORMALDISPLAY));
         let path = com::display_name(&child, SIGDN_FILESYSPATH)
             .map(PathBuf::from)
             .filter(|path| path.is_absolute());
-        let (name, path) = match (name, path) {
-            (Some(name), Some(path)) => (name, path),
-            (Some(name), None) => (name.clone(), PathBuf::from(root).join(&name)),
-            (None, Some(path)) => {
-                let name = path
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                (name, path)
-            }
-            (None, None) => continue,
-        };
-        if name.is_empty() {
+        let Some(distro) = distro_from_shell(root, name.as_deref(), path) else {
             continue;
-        }
+        };
         // 两个根可能指向同一个命名空间，同一个发行版只留第一次出现的。
-        let key = path.to_string_lossy();
+        let key = distro.path.to_string_lossy();
         if distros
             .iter()
             .any(|distro| distro.path.to_string_lossy().eq_ignore_ascii_case(&key))
         {
             continue;
         }
-        distros.push(WslDistro { name, path });
+        distros.push(distro);
     }
     Ok(distros)
 }
 
+fn distro_from_shell(root: &str, name: Option<&str>, path: Option<PathBuf>) -> Option<WslDistro> {
+    // 缺少文件系统路径时也要先去掉服务器后缀，否则拼出的共享路径无法访问。
+    let name = name.map(cabin_core::breadcrumb::wsl_distro_label).filter(|s| !s.trim().is_empty());
+    let path = match path {
+        Some(path) => path,
+        None => PathBuf::from(root).join(name?),
+    };
+    let name = match name {
+        Some(name) => name.to_owned(),
+        // UNC 共享根没有 file_name()，发行版名在共享名这一段。
+        None => {
+            let text = path.to_string_lossy();
+            let (_, share) = text.trim_end_matches(['\\', '/']).rsplit_once(['\\', '/'])?;
+            share.to_owned()
+        }
+    };
+    Some(WslDistro { name, path })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{WslDistro, WslPlaces, normalize_signature, worth_caching};
+    use super::{WslDistro, WslPlaces, distro_from_shell, normalize_signature, worth_caching};
     use cabin_core::ports::ShellPort;
+    use std::path::PathBuf;
+
+    #[test]
+    fn wsl_display_suffix_never_becomes_part_of_a_distro_path() {
+        let root = r"\\wsl.localhost";
+        let label = Some(r"Ubuntu (\\wsl.localhost)");
+        let path = PathBuf::from(r"\\wsl.localhost\Ubuntu-24.04");
+        let distro = distro_from_shell(root, label, Some(path.clone())).unwrap();
+        assert_eq!(distro.name, "Ubuntu");
+        assert_eq!(distro.path, path);
+        let fallback = distro_from_shell(root, label, None).unwrap();
+        assert_eq!(fallback.name, "Ubuntu");
+        assert_eq!(fallback.path, PathBuf::from(r"\\wsl.localhost\Ubuntu"));
+        assert_eq!(distro_from_shell(root, None, Some(path)).unwrap().name, "Ubuntu-24.04");
+    }
 
     /// 空枚举不能被缓存：签名不变（发行版刚装好、命名空间还没起来）时，
     /// 缓存会让 WSL 入口在下次签名变化前一直消失。
@@ -317,6 +340,7 @@ mod tests {
         let root_text = root.to_string_lossy().trim_end_matches('\\').to_string();
         for distro in &places.distros {
             assert!(!distro.name.trim().is_empty(), "发行版名不该为空");
+            assert!(!distro.name.contains('\\'), "发行版名带有服务器路径：{:?}", distro.name);
             let path = distro.path.to_string_lossy();
             assert!(
                 path.starts_with(&root_text)

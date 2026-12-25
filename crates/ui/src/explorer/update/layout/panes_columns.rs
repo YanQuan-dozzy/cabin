@@ -124,7 +124,7 @@ impl ExplorerView {
 
     /// 名称列现在的实际宽度（拖动起点 / 双击自适应的基准）。
     pub(in crate::explorer) fn name_column_width(&self) -> f64 {
-        let tokens = self.theme.tokens;
+        let tokens = self.details_tokens();
         let manual = self.core.settings.columns.get(ColumnId::Name);
         if manual > 0.0 {
             return manual;
@@ -183,7 +183,7 @@ impl ExplorerView {
     }
     /// 双击列分隔线：按当前内容估算并写回该列宽度。
     pub(in crate::explorer) fn autofit_column(&mut self, column: ColumnId) {
-        let width = autofit_width(&self.row_data(), column, &self.theme.tokens);
+        let width = autofit_width(&self.row_data(), column, &self.details_tokens());
         self.core.settings.columns.set(column, width);
         self.remember_folder_view();
         self.bump_rows();
@@ -192,7 +192,7 @@ impl ExplorerView {
     /// 列头菜单「将所有列调整为合适的大小」：只适配当前显示的列。
     pub(in crate::explorer) fn autofit_columns(&mut self) {
         let rows = self.row_data();
-        let tokens = self.theme.tokens;
+        let tokens = self.details_tokens();
         for column in self.visible_columns() {
             let width = autofit_width(&rows, column, &tokens);
             self.core.settings.columns.set(column, width);

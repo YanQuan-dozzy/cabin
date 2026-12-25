@@ -12,18 +12,14 @@ impl ExplorerView {
         }
         match keyboard_menu_target(self.core.selection.is_empty()) {
             KeyboardMenuTarget::Item => {
-                if self.uses_overlay_menus() {
-                    let at = cursor_client_dip(self.hwnd).unwrap_or((0.0, 0.0));
-                    self.prepare_item_menu(context);
-                    let target = ShellMenuTarget::Items(self.core.selected_ids());
-                    let generation = self.begin_overlay_menu(Some(target), context);
-                    let rows = self.item_menu_rows();
-                    self.open_overlay_menu(at, rows, generation);
-                    return;
-                }
-                self.queue_classic_item_menu(false, context);
+                let at = cursor_client_dip(self.hwnd).unwrap_or_default();
+                self.open_pressed_item_menu(at, false, context);
             }
-            KeyboardMenuTarget::Background => self.queue_background_menu(context, None),
+            // Windows 的菜单键和 Shift+F10 都能直达经典背景菜单。
+            KeyboardMenuTarget::Background if self.core.is_network() => {
+                self.queue_classic_background_menu(context, false);
+            }
+            KeyboardMenuTarget::Background => self.queue_background_menu(context, None, false),
         }
     }
     /// Win10 功能区的下拉（导航窗格 / 删除 / 重命名 / 更多）。

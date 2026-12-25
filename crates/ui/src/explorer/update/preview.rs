@@ -30,46 +30,39 @@ impl ExplorerView {
                 }
             }
             Msg::PreviewToggle => self.toggle_preview(),
-            Msg::PreviewText {
-                generation,
-                doc,
-                truncated,
-                encoding,
-                error,
-            } => {
+            Msg::PreviewText { generation, result } => {
                 if !self.preview.accepts(generation) {
                     return;
                 }
                 self.preview.task = None;
-                self.preview.note = Some(match &error {
-                    Some(_) => String::new(),
-                    None if truncated => tr_args("{encoding} · 已截断（前 64 KB）", &[("encoding", &encoding)]),
-                    None => encoding,
-                });
-                self.preview.content = match (doc, error) {
-                    (Some(doc), _) if doc.is_empty() => {
-                        PreviewContent::Message(tr("空文件").to_string())
+                self.preview.content = match result {
+                    Ok((doc, encoding)) => {
+                        self.preview.note = Some(match encoding {
+                            Some(encoding) if doc.truncated => {
+                                tr_args("{encoding} · 已截断（前 64 KB）", &[("encoding", encoding)])
+                            }
+                            Some(encoding) => encoding.to_owned(),
+                            None if doc.truncated => tr("文字预览 · 已截断").to_owned(),
+                            None => tr("文字预览").to_owned(),
+                        });
+                        if doc.is_empty() {
+                            PreviewContent::Message(tr("空文件").to_owned())
+                        } else {
+                            PreviewContent::Document(rich_text(&doc))
+                        }
                     }
-                    (Some(doc), _) => PreviewContent::Document(rich_text(&doc)),
-                    (None, Some(error)) => PreviewContent::Message(error),
-                    (None, None) => PreviewContent::Message(tr("无法预览").to_string()),
+                    Err(error) => PreviewContent::failed(error),
                 };
             }
-            Msg::PreviewImage {
-                generation,
-                png,
-                error,
-            } => {
+            Msg::PreviewImage { generation, result } => {
                 if !self.preview.accepts(generation) {
                     return;
                 }
                 self.preview.task = None;
-                self.preview.note = None;
-                self.preview.content = match png {
-                    Some(png) => PreviewContent::Image(png),
-                    None => PreviewContent::Message(
-                        error.unwrap_or_else(|| tr("无法生成图片预览").to_string()),
-                    ),
+                self.preview.content = match result {
+                    Ok(Some(png)) => PreviewContent::Image(png),
+                    Ok(None) => PreviewContent::unsupported(),
+                    Err(error) => PreviewContent::failed(error),
                 };
             }
             Msg::PreviewMedia {
@@ -83,15 +76,14 @@ impl ExplorerView {
                 self.preview.task = None;
                 self.preview.content = match uri {
                     Ok(uri) => PreviewContent::Media { uri, audio_only },
-                    Err(error) => PreviewContent::Message(error.to_string()),
+                    Err(error) => PreviewContent::failed(error),
                 };
             }
             Msg::PreviewMediaFailed { generation, error } => {
                 if self.preview.accepts(generation)
                     && matches!(self.preview.content, PreviewContent::Media { .. })
                 {
-                    tracing::debug!(%error, "Windows 无法播放预览文件");
-                    self.preview.content = PreviewContent::Message(tr("无法播放此文件的预览").to_string());
+                    self.preview.content = PreviewContent::failed(error);
                 }
             }
             message @ (Msg::PreviewShellBounds { .. }
@@ -225,7 +217,7 @@ impl ExplorerView {
         }
     }
 
-    fn share_fallback(&mut self, items: Vec<EntryId>, name: Option<String>, reason: String) {
+    pub(in crate::explorer) fn share_fallback(&mut self, items: Vec<EntryId>, name: Option<String>, reason: String) {
         self.dialog = Some(DialogState {
             kind: DialogKind::Share { items, name, reason },
             draft: String::new(),
@@ -265,36 +257,27 @@ impl ExplorerView {
             return PreviewPlan::Message(tr("选择一个文件以预览").to_string());
         };
         if entry.is_dir {
-            return PreviewPlan::Message(tr("文件夹不支持预览").to_string());
+            return PreviewPlan::Message(tr("不支持预览").to_owned());
         }
 
-        let kind = preview::kind_for(&entry.name, false);
-        let request = PreviewRequest {
+        let mut kind = preview::kind_for(&entry.name, false);
+        let path = entry.id.as_path().map(Path::to_path_buf);
+        if path.is_none() && kind != PreviewKind::Image {
+            // 虚拟位置没有路径可交给文档处理程序，但 Shell 可直接从 PIDL 取图片。
+            if preview::DocumentFallback::for_name(&entry.name) != preview::DocumentFallback::Thumbnail {
+                return PreviewPlan::Message(tr("不支持预览").to_owned());
+            }
+            kind = PreviewKind::Image;
+        }
+        PreviewPlan::Request(PreviewRequest {
             id: entry.id.clone(),
             title: entry.name.to_string(),
             meta: preview_meta(entry),
             modified: entry.mtime,
             bytes: entry.size,
             kind,
-            path: entry.id.as_path().map(Path::to_path_buf),
-        };
-        match kind {
-            // 图片走 Shell 缩略图：虚拟位置（Pidl）也能取，不要求本地路径。
-            PreviewKind::Image => PreviewPlan::Request(request),
-            PreviewKind::Markdown | PreviewKind::Text if request.path.is_none() => {
-                PreviewPlan::Message(tr("该位置暂不支持文本预览").to_string())
-            }
-            PreviewKind::Audio | PreviewKind::Video if request.path.is_none() => {
-                PreviewPlan::Message(tr("该位置暂不支持音视频预览").to_string())
-            }
-            PreviewKind::Markdown | PreviewKind::Text | PreviewKind::Audio | PreviewKind::Video => {
-                PreviewPlan::Request(request)
-            }
-            PreviewKind::Pdf | PreviewKind::Unsupported if request.path.is_none() => {
-                PreviewPlan::Message(tr("该位置暂不支持文档预览").to_string())
-            }
-            PreviewKind::Pdf | PreviewKind::Unsupported => PreviewPlan::Request(request),
-        }
+            path,
+        })
     }
     /// 把预览对齐到当前选择。判等键没变时什么都不做。
     pub(in crate::explorer) fn sync_preview(&mut self, context: &ComponentContext<Self>) {
@@ -340,96 +323,58 @@ impl ExplorerView {
             PreviewPlan::Request(request) => request,
         };
 
+        let fallback = preview::DocumentFallback::for_name(&request.title);
         self.preview.title = Some(request.title);
         self.preview.meta = Some(request.meta);
         self.preview.content = PreviewContent::Loading;
 
-        self.preview.task = Some(match request.kind {
-            PreviewKind::Text | PreviewKind::Markdown => {
-                let Some(path) = request.path else {
-                    self.preview.content =
-                        PreviewContent::Message(tr("该位置暂不支持文本预览").to_string());
-                    return;
-                };
+        match (request.kind, request.path) {
+            (PreviewKind::Image, _) => self.load_preview_image(request.id, context),
+            (_, None) => self.preview.content = PreviewContent::unsupported(),
+            (PreviewKind::Text | PreviewKind::Markdown, Some(path)) => {
                 let markdown = request.kind == PreviewKind::Markdown;
-                context.spawn_background(move |_| {
-                    match read_text_preview(&path, preview::MAX_TEXT_BYTES) {
-                        Ok(text) => {
-                            let doc = if markdown {
-                                preview::markdown_document(&text.text)
-                            } else {
-                                preview::plain_document(&text.text)
-                            };
-                            let truncated = text.truncated || doc.truncated;
-                            Msg::PreviewText {
-                                generation,
-                                doc: Some(doc),
-                                truncated,
-                                encoding: text.encoding.label().to_string(),
-                                error: None,
-                            }
-                        }
-                        Err(error) => Msg::PreviewText {
-                            generation,
-                            doc: None,
-                            truncated: false,
-                            encoding: String::new(),
-                            error: Some(error.to_string()),
-                        },
-                    }
-                })
+                self.preview.task = Some(context.spawn_background(move |_| Msg::PreviewText {
+                    generation,
+                    result: read_text_preview(&path, preview::MAX_TEXT_BYTES).map(|text| {
+                        let mut doc = if markdown {
+                            preview::markdown_document(&text.text)
+                        } else {
+                            preview::plain_document(&text.text)
+                        };
+                        doc.truncated |= text.truncated;
+                        (doc, Some(text.encoding.label()))
+                    }),
+                }));
             }
-            PreviewKind::Image => {
-                let Some(host) = self.shell.clone() else {
-                    self.preview.content =
-                        PreviewContent::Message(tr("Shell 线程不可用，无法生成图片预览").to_string());
-                    return;
-                };
-                let target = request.id;
-                let px = self.preview_image_px();
-                context.spawn_background(move |_| match host.thumbnail_for(&target, px) {
-                    Ok(Some(bitmap)) => Msg::PreviewImage {
-                        generation,
-                        png: Some(CachedIcon::new(bitmap).png),
-                        error: None,
-                    },
-                    Ok(None) => Msg::PreviewImage {
-                        generation,
-                        png: None,
-                        error: Some(tr("该文件没有可用的图片预览").to_string()),
-                    },
-                    Err(error) => Msg::PreviewImage {
-                        generation,
-                        png: None,
-                        error: Some(tr_args("生成图片预览失败：{error}", &[("error", &error.to_string())])),
-                    },
-                })
-            }
-            PreviewKind::Audio | PreviewKind::Video => {
-                let Some(path) = request.path else {
-                    self.preview.content =
-                        PreviewContent::Message(tr("该位置暂不支持音视频预览").to_string());
-                    return;
-                };
+            (PreviewKind::Audio | PreviewKind::Video, Some(path)) => {
                 let audio_only = request.kind == PreviewKind::Audio;
-                context.spawn_background(move |_| Msg::PreviewMedia {
+                self.preview.task = Some(context.spawn_background(move |_| Msg::PreviewMedia {
                     generation,
                     audio_only,
                     uri: cabin_fs_win::media_preview_uri(&path),
-                })
+                }));
             }
-            PreviewKind::Pdf | PreviewKind::Unsupported => {
-                if let Some(path) = request.path {
-                    self.preview.content = PreviewContent::Shell {
-                        path,
-                        pdf_fallback: request.kind == PreviewKind::Pdf,
-                    };
-                    self.sync_shell_preview(context);
-                }
-                return;
+            (PreviewKind::Pdf | PreviewKind::Unsupported, Some(path)) => {
+                self.preview.content = PreviewContent::Shell { path, fallback };
+                self.sync_shell_preview(context);
             }
-        });
+        }
     }
+
+    pub(in crate::explorer) fn load_preview_image(&mut self, target: EntryId, context: &ComponentContext<Self>) {
+        let Some(host) = self.shell.clone() else {
+            self.preview.content = PreviewContent::unsupported();
+            return;
+        };
+        self.preview.content = PreviewContent::Loading;
+        let generation = self.preview.request_generation;
+        let px = self.preview_image_px();
+        self.preview.task = Some(context.spawn_background(move |_| Msg::PreviewImage {
+            generation,
+            result: host.thumbnail_for(&target, px).map(|bitmap| bitmap.map(|b| CachedIcon::new(b).png)),
+        }));
+    }
+
     /// 预览图按窗格宽度取一张；乘超采样只会让 PNG 体积翻四倍，预览没有这个必要。
     pub(in crate::explorer) fn preview_image_px(&self) -> u32 {
         self.side_pane_width()
@@ -556,12 +501,19 @@ impl ExplorerView {
     /// 本地项目使用 Windows 属性表。虚拟选区由其 Shell 提供程序决定是否支持属性页。
     pub(in crate::explorer) fn begin_properties(&mut self, context: &ComponentContext<Self>) {
         let targets = self.property_targets();
+        if targets.is_empty() && self.theme.family().is_win11() && self.is_this_pc() && !self.core.is_searching() {
+            self.run_system_task(SystemTask::SystemProperties, context);
+            return;
+        }
         if targets.is_empty() && self.core.is_network() {
             self.run_system_task(SystemTask::NetworkSharingCenter, context);
             return;
         }
         if targets.is_empty() {
             self.notice = Some(tr("先选择要查看属性的项目").to_string());
+            return;
+        }
+        if self.try_open_drive_properties(&targets, context) {
             return;
         }
         if targets.iter().any(|target| target.as_path().is_none()) {
@@ -598,7 +550,33 @@ impl ExplorerView {
         });
     }
 
+    /// 盘根的属性由所属窗口承载。排队失败也已处理，不能再回退到无主属性页。
+    pub(in crate::explorer) fn try_open_drive_properties(
+        &mut self,
+        targets: &[EntryId],
+        context: &ComponentContext<Self>,
+    ) -> bool {
+        let Some(drive) = drive_property_target(targets) else { return false };
+        let drive = drive.to_owned();
+        self.notice = None;
+        // 和经典菜单一样，等当前更新提交再让系统泵消息，避免重入菜单回调。
+        if !context.run_window(move |window| {
+            let error = cabin_shell_win::open_drive_properties(&drive, window.as_raw() as isize)
+                .err()
+                .map(|error| tr_args("打开属性失败：{error}", &[("error", &error.to_string())]));
+            // 关闭属性页不应消费正在进行的文件操作的提示或待选项。
+            Msg::NavMenuActionDone(error)
+        }) {
+            self.notice = Some(tr("窗口尚未就绪，无法打开属性").to_string());
+        }
+        true
+    }
+
     fn property_targets(&self) -> Vec<EntryId> {
+        // 空白处 Alt+Enter 要打开系统属性，选中卷时只能发给这块卷，不能读上个目录的多选。
+        if self.theme.family().is_win11() && self.is_this_pc() && !self.core.is_searching() {
+            return self.selected_this_pc_location().into_iter().collect();
+        }
         if self.core.selection.len() > 1 {
             return self.core.selected_ids();
         }
@@ -716,6 +694,23 @@ impl ExplorerView {
             self.listing_thumbnails.start(self.icon_px, shell, self.thumb_disk.as_ref(), context);
         }
     }
+}
+
+/// 只有单个盘根使用窗口所属线程，混合选区必须保留完整的多选属性。
+fn drive_property_target(targets: &[EntryId]) -> Option<&Path> {
+    let [item] = targets else { return None };
+    item.as_path().filter(|path| is_drive_root(path))
+}
+
+#[test]
+fn drive_properties_only_use_the_window_for_a_single_drive_root() {
+    let root = EntryId::from(Path::new(r"F:\"));
+    let folder = EntryId::from(Path::new(r"F:\data"));
+    assert_eq!(drive_property_target(std::slice::from_ref(&root)), root.as_path());
+    assert_eq!(drive_property_target(&[]), None);
+    assert_eq!(drive_property_target(&[EntryId::ThisPc]), None);
+    assert_eq!(drive_property_target(std::slice::from_ref(&folder)), None);
+    assert_eq!(drive_property_target(&[root, folder]), None);
 }
 
 /// 共享面板或状态栏对当前选择的反馈。

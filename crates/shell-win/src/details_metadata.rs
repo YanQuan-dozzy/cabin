@@ -14,6 +14,7 @@ use cabin_core::settings::ColumnId;
 use windows::Win32::Foundation::{PROPERTYKEY, S_OK};
 use windows::Win32::Storage::EnhancedStorage::{
     PKEY_Author, PKEY_Comment, PKEY_Copyright, PKEY_Image_HorizontalSize, PKEY_Image_VerticalSize,
+    PKEY_Size, PKEY_DateModified, PKEY_ItemTypeText,
     PKEY_Keywords, PKEY_Media_Duration, PKEY_Music_AlbumTitle, PKEY_Music_Artist,
     PKEY_Photo_DateTaken, PKEY_Rating, PKEY_Subject, PKEY_Title,
     PKEY_SharingStatus, PKEY_SharedWith, PKEY_StorageProviderSharingStatus,
@@ -32,6 +33,7 @@ use windows::Win32::UI::Shell::PropertiesSystem::{
 use windows::core::{HSTRING, Interface, PCWSTR, PWSTR, w};
 
 use crate::com;
+use crate::ColumnRead;
 
 /// 系统提供的附加属性及每项的编辑权限。
 #[derive(Clone, Debug)]
@@ -141,6 +143,7 @@ pub(crate) struct ColumnProperties {
     pub original_location: String,
     /// 回收站项的删除时间（`System.Recycle.DateDeleted`）。没有该属性时为零。
     pub date_deleted: FileTime,
+    pub recycle: Option<cabin_core::app::RecycleDetails>,
     /// 追加属性列（VIEW-2）的展示文本与排序键。空值不进来，视图按缺项留白。
     pub extras: Vec<(ColumnId, ExtraValue)>,
     pub sharing: SharingInfo,
@@ -263,13 +266,43 @@ pub(crate) fn selected_sharing(id: &EntryId) -> PortResult<SharingInfo> {
 /// 详细信息列的标记 / 作者 / 标题 / 版权 / 艺术家 / 专辑 / 拍摄日期 / 评级 / 时长 / 备注 / 主题。
 ///
 /// 只读属性存储，不探测版本与可写性；读失败按空值处理——列里显示空白比报错好。
-pub(crate) fn read_column_properties(item: &IShellItem2, fast_only: bool) -> ColumnProperties {
+pub(crate) fn read_column_properties(item: &IShellItem2, fast_only: bool, mode: ColumnRead) -> ColumnProperties {
     // 尚未就绪的云文件不可为了扫描整列而打开内容处理程序。
     let flags = if fast_only { GPS_FASTPROPERTIESONLY } else { GPS_BESTEFFORT };
     // SAFETY: 只在唯一的 Shell STA 上使用该存储，属性值由 Variant 负责释放。
-    let Ok(store) = (unsafe { item.GetPropertyStore::<IPropertyStore>(flags) }) else {
+    let store = if mode == ColumnRead::RecycleBin {
+        let mut keys = vec![PKEY_Size, PKEY_DateModified, PKEY_ItemTypeText];
+        keys.extend(deleted_from_key().copied());
+        keys.extend(deleted_date_key().copied());
+        // SAFETY: 键在同步调用期间有效，旧提供程序不支持按键打开时退回普通只读存储。
+        unsafe {
+            item.GetPropertyStoreForKeys::<IPropertyStore>(&keys, flags)
+                .or_else(|_| item.GetPropertyStore::<IPropertyStore>(flags))
+        }
+    } else {
+        // SAFETY: 存储只在当前 STA 内使用。
+        unsafe { item.GetPropertyStore::<IPropertyStore>(flags) }
+    };
+    let Ok(store) = store else {
         return ColumnProperties::default();
     };
+    let original_location = deleted_from_key()
+        .and_then(|key| Variant::read(&store, key).ok())
+        .and_then(|value| value.text().ok().flatten())
+        .unwrap_or_default();
+    let date_deleted = deleted_date_key()
+        .and_then(|key| Variant::read(&store, key).ok())
+        .and_then(|value| value.time())
+        .unwrap_or(FileTime::ZERO);
+    let recycle = (mode != ColumnRead::General).then(|| cabin_core::app::RecycleDetails {
+        size: Variant::read(&store, &PKEY_Size).ok().and_then(|value| value.uint64()),
+        modified: Variant::read(&store, &PKEY_DateModified).ok().and_then(|value| value.time()),
+        item_type: Variant::read(&store, &PKEY_ItemTypeText).ok()
+            .and_then(|value| value.text().ok().flatten()).map(Into::into),
+    });
+    if mode == ColumnRead::RecycleBin {
+        return ColumnProperties { original_location, date_deleted, recycle, ..ColumnProperties::default() };
+    }
     let tags = Variant::read(&store, &PKEY_Keywords)
         .and_then(|value| value.strings())
         .unwrap_or_default();
@@ -318,15 +351,6 @@ pub(crate) fn read_column_properties(item: &IShellItem2, fast_only: bool) -> Col
         .ok()
         .and_then(|value| value.text().ok().flatten())
         .unwrap_or_default();
-    let original_location = deleted_from_key()
-        .and_then(|key| Variant::read(&store, key).ok())
-        .and_then(|value| value.text().ok().flatten())
-        .unwrap_or_default();
-    // 没有删除日期时留 `FileTime::ZERO`：视图显示空白并按"未知"分组。
-    let date_deleted = deleted_date_key()
-        .and_then(|key| Variant::read(&store, key).ok())
-        .and_then(|value| value.time())
-        .unwrap_or(FileTime::ZERO);
     ColumnProperties {
         tags: tags.join("; "),
         authors: authors.join("; "),
@@ -341,6 +365,7 @@ pub(crate) fn read_column_properties(item: &IShellItem2, fast_only: bool) -> Col
         subject,
         original_location,
         date_deleted,
+        recycle,
         // 追加属性列逐条读；空值不放进表里，视图按缺项留白。
         extras: EXTRA_COLUMNS
             .iter()

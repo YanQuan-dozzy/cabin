@@ -225,11 +225,7 @@ pub(in crate::explorer) fn row_view(
     // 行高是"胶囊高度"，行距靠上下外边距补：直接按行距定高会把胶囊一起撑厚。
     let (row_height, row_gap) = layout.height_and_gap(tokens);
     let (left_pad, icon_gap) = match layout {
-        RowLayout::Details if tokens.family.is_win11() => (
-            tokens.row_inset + tokens.hairline_width + tokens.icon_gap / 1.5,
-            tokens.icon_gap,
-        ),
-        RowLayout::Details => (tokens.details_column_padding / 2.0, tokens.icon_gap * 2.0 / 3.0),
+        RowLayout::Details => tokens.details_name_spacing(),
         RowLayout::List => (tokens.icon_gap, tokens.icon_gap / 2.0),
         RowLayout::Content => (tokens.icon_gap / 2.0, tokens.icon_gap / 2.0),
         RowLayout::Search => (tokens.search_result_inset, tokens.icon_gap),

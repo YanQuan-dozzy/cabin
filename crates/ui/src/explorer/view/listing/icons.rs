@@ -125,12 +125,12 @@ impl ExplorerView {
     ///
     /// 为什么不用 `GridView`：0.108 只给单选模型（`selected_index`），Ctrl/Shift 多选、
     /// Ctrl+A 之后的状态同步、浅蓝圆角选中块（不带勾选角标）都做不到，空白右键也被
-    /// 控件吃掉。这里按 `Tokens::icon_cell` 的格子尺寸自己排 `Grid`，选中态完全由
+    /// 控件吃掉。这里按 `Tokens::icon_cell_layout` 的格子尺寸自己排 `Grid`，选中态完全由
     /// `core.selection` 决定，与详细信息 / 列表是同一套语义。
     ///
     /// 每段分组各占一个纵向块：标题固定高度，组内每排格子交给一个等高 `ItemsRepeater`。
     /// **不能把标题行和格子行混在同一条虚拟流里**：WinUI `StackLayout` 用已实现项的
-    /// 平均高度推断总高度，32 / 179 两种高度混排会让滚动条在底部反复重估而抖动；
+    /// 平均高度推断总高度，标题和图标行混排会让滚动条在底部反复重估而抖动；
     /// 拆段后每个 repeater 的格子行等高，`with_fixed_row_height` 直接给出确定高度，
     /// 滚动范围不再变化。折叠的组只留标题。
     pub(in crate::explorer) fn icon_view(&self, context: &mut ViewContext<Self>, column: i32) -> View {
@@ -147,7 +147,8 @@ impl ExplorerView {
 
         let mode = self.listing_view_mode();
         let network = self.core.is_network();
-        let (cell_w, cell_h) = tokens.listing_cell(mode, network);
+        let cell_layout = tokens.icon_cell_layout(mode, network);
+        let (cell_w, cell_h) = (cell_layout.width, cell_layout.height);
         let columns = self.icon_grid_columns(cell_w);
         let layout = self.icon_strip_layout(columns);
         let rows = Rc::new(self.row_projection());
@@ -160,7 +161,7 @@ impl ExplorerView {
         let window_active = self.window_active;
         // 项目复选框：格子左上角，命中区与 `icon_cell_view` 的绘制位置一致。
         let checkboxes = self.core.settings.checkboxes;
-        let checkbox_zone = tokens.icon_gap + tokens.checkbox_size;
+        let checkbox_zone = cell_layout.padding + tokens.hairline_width + tokens.checkbox_size;
         let check_glyph = self.theme.glyph(IconRef::Check);
         // 就地改名：只有一格带编辑参数，其余格子照常渲染。
         let rename_draft = self.rename.as_ref().map(|rename| rename.draft.clone());
@@ -214,12 +215,7 @@ impl ExplorerView {
                 let cell = icon_cell_view(
                     row,
                     &tokens,
-                    IconCellLayout {
-                        mode,
-                        network,
-                        width: cell_w,
-                        height: cell_h,
-                    },
+                    cell_layout,
                     IconCellState {
                         selected: row.selected,
                         focused: row.focused,
@@ -402,7 +398,9 @@ impl ExplorerView {
         // 图标格子和分组标题共用文件区键盘入口。
         let keys = context.sender();
         let page_rows = self.viewport_rows;
-        let inline_editing = self.rename.is_some() && tokens.family.is_win11();
+        // 两种观感都用行内改名：编辑态下背景不能再接键盘事件，否则预览回调会
+        // 先于格子的 TextBox 把按键吞掉（与列表 / 行视图同一个判定）。
+        let inline_editing = self.rename.is_some();
         let on_key = RoutedCallback::new(move |info: KeyEventInfo| {
             if inline_editing {
                 return false;

@@ -289,17 +289,7 @@ impl ClassicMenuFilter {
                 .filter(|id| settings.menu_item_hidden(*id))
                 .collect(),
         };
-        for id in ids {
-            for label in id_labels(id) {
-                filter.add_label(label);
-            }
-            for prefix in id_prefixes(id) {
-                filter.add_prefix(prefix);
-            }
-            for verb in id_verbs(id) {
-                filter.verbs.push(verb);
-            }
-        }
+        filter.hide_items(ids);
         for key in &settings.menu_hidden_extensions {
             let key = visibility_key(&strip_mnemonics(key));
             if !key.is_empty() {
@@ -307,6 +297,41 @@ impl ClassicMenuFilter {
             }
         }
         filter
+    }
+
+    /// 网络根由宿主实现视图命令，也没有可写入的文件目录。只保留提供程序附加的命令。
+    pub fn network_background_exclusions() -> Self {
+        let mut filter = Self::default();
+        filter.hide_items(MenuItemId::BACKGROUND_ALL.into_iter().chain([MenuItemId::OpenTerminal]));
+        filter.verbs.extend(["refresh", "paste", "pastelink", "undo", "newfolder"]);
+        filter
+    }
+
+    /// 「网络」节点是固定的命名空间根。导航、驱动器和属性由宿主处理，保留系统固定及扩展项。
+    pub fn network_navigation_exclusions() -> Self {
+        use MenuItemId::*;
+        let mut filter = Self::default();
+        filter.hide_items([Open, OpenInNewTab, OpenInNewWindow, Properties, Cut, Copy, Delete, Rename]);
+        for label in ["展开", "折叠", "映射网络驱动器", "断开网络驱动器的连接", "断开网络驱动器连接"] {
+            filter.add_label(label);
+        }
+        filter.verbs.extend([
+            "opennewwindow", "opennewtab", "explore", "mapnetworkdrive", "disconnectnetworkdrive",
+            "connect", "disconnect",
+        ]);
+        filter
+    }
+
+    fn hide_items(&mut self, ids: impl IntoIterator<Item = MenuItemId>) {
+        for id in ids {
+            for label in id_labels(id) {
+                self.add_label(label);
+            }
+            for prefix in id_prefixes(id) {
+                self.add_prefix(prefix);
+            }
+            self.verbs.extend(id_verbs(id));
+        }
     }
 
     pub fn is_empty(&self) -> bool {

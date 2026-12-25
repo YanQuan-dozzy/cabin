@@ -28,6 +28,15 @@ use crate::com;
 /// 文件属性里的 `FILE_ATTRIBUTE_DIRECTORY`。core 的 `FileAttrs` 也有，但这里只判一位。
 const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0010;
 
+/// 按列表所需的列选择读取范围，回收站默认六列不必启动文档和媒体属性处理程序。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ColumnRead {
+    #[default]
+    General,
+    RecycleBin,
+    RecycleBinExtended,
+}
+
 /// 详细信息列用的属性文本：标记、作者、标题、版权、艺术家、专辑、拍摄日期、评级、时长、备注与主题。
 ///
 /// 一次请求带整批条目，避免每个文件往返一次 Shell 线程；读不到的项留空串 / 零值。
@@ -53,18 +62,19 @@ pub struct EntryPropertyText {
     pub original_location: String,
     /// 回收站项的删除时间（`System.Recycle.DateDeleted`）。
     pub date_deleted: FileTime,
+    pub recycle: Option<cabin_core::app::RecycleDetails>,
     /// 追加属性列（VIEW-2）的展示文本与排序键。
     pub extras: Vec<(cabin_core::settings::ColumnId, cabin_core::columns::ExtraValue)>,
     pub sharing: cabin_core::entry::SharingInfo,
 }
 
 /// 批量读取属性列。失败的项返回空值，不会让整批失败。
-pub(crate) fn entry_property_texts(ids: &[(EntryId, bool)]) -> Vec<EntryPropertyText> {
+pub(crate) fn entry_property_texts(ids: &[(EntryId, bool)], mode: ColumnRead) -> Vec<EntryPropertyText> {
     ids.iter()
         .map(|(id, fast_only)| {
             let properties = com::item(id)
                 .and_then(|item| item.cast::<IShellItem2>().map_err(com::map_error))
-                .map(|item| crate::details_metadata::read_column_properties(&item, *fast_only))
+                .map(|item| crate::details_metadata::read_column_properties(&item, *fast_only, mode))
                 .unwrap_or_default();
             EntryPropertyText {
                 id: id.clone(),
@@ -81,6 +91,7 @@ pub(crate) fn entry_property_texts(ids: &[(EntryId, bool)]) -> Vec<EntryProperty
                 subject: properties.subject,
                 original_location: properties.original_location,
                 date_deleted: properties.date_deleted,
+                recycle: properties.recycle,
                 extras: properties.extras,
                 sharing: properties.sharing,
             }

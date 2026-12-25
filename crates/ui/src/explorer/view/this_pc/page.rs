@@ -1,4 +1,5 @@
 use super::*;
+use cabin_core::this_pc::{ThisPcFields, ThisPcOrder};
 
 impl ExplorerView {
     pub(in crate::explorer) fn this_pc_page(
@@ -16,13 +17,46 @@ impl ExplorerView {
         }
     }
 
+    pub(super) fn this_pc_order(&self) -> ThisPcOrder {
+        if self.theme.family().is_win11() {
+            self.core.settings.this_pc_order
+        } else {
+            ThisPcOrder::default()
+        }
+    }
+
+    pub(super) fn this_pc_fields(&self, id: &EntryId) -> ThisPcFields {
+        if let Some(drive) = self.this_pc_drive_for(id) {
+            let space = drive.space.filter(|space| space.total != 0);
+            return ThisPcFields {
+                name: self.this_pc_drive_label(drive),
+                kind: drive.kind_label().unwrap_or_default(),
+                total: space.map(|space| space.total),
+                free: space.map(|space| space.free),
+            };
+        }
+        ThisPcFields {
+            name: self.this_pc_places.iter().find(|place| &place.location == id)
+                .map(|place| place.name.clone()).unwrap_or_default(),
+            kind: tr("系统文件夹"),
+            total: None,
+            free: None,
+        }
+    }
+
     pub(in crate::explorer) fn this_pc_groups(&self) -> (Vec<&ThisPcPlace>, Vec<&ThisPcPlace>) {
         let mut folders: Vec<_> = self
             .this_pc_visible_places()
             .filter(|place| place.kind == ThisPcKind::Folder)
             .collect();
         folders.sort_by(|left, right| WindowsNameOrder.compare(&left.name, &right.name));
-        let devices: Vec<_> = self.this_pc_namespace_devices().collect();
+        // 不分组时先合流再生成卡片，所有项共用设备列宽和键盘行宽。
+        let mut devices = if self.this_pc_order().grouped {
+            Vec::new()
+        } else {
+            std::mem::take(&mut folders)
+        };
+        devices.extend(self.this_pc_namespace_devices());
         (folders, devices)
     }
 

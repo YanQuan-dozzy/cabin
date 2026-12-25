@@ -373,7 +373,8 @@ pub(crate) fn create_operation(owner: isize, flags: FILEOPERATION_FLAGS) -> Port
     create_operation_inner(owner, flags | FOF_NOCONFIRMATION)
 }
 
-fn create_operation_inner(owner: isize, flags: FILEOPERATION_FLAGS) -> PortResult<IFileOperation> {
+/// 回收站直接还原没有预先处理同名冲突，必须保留系统的冲突询问。
+pub(crate) fn create_operation_inner(owner: isize, flags: FILEOPERATION_FLAGS) -> PortResult<IFileOperation> {
     // SAFETY: CoCreateInstance 在 Shell STA 上调用（lib.rs 保证）。
     let operation: IFileOperation =
         unsafe { CoCreateInstance(&FileOperation, None, CLSCTX_ALL) }.map_err(map_error)?;

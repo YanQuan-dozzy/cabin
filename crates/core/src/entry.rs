@@ -405,6 +405,8 @@ pub struct Entry {
     pub atime: FileTime,
     pub icon_key: IconKey,
     pub network: Option<Arc<NetworkDevice>>,
+    /// 回收站由命名空间返回实际的项目类型，显示名可能已经隐藏了扩展名。
+    pub shell_type: Option<Arc<str>>,
     pub is_dir: bool,
     /// 非文件系统项：没有路径、不能直接 `std::fs`、通常也没有 watcher。
     pub is_virtual: bool,
@@ -506,6 +508,7 @@ impl Entry {
             atime: FileTime::ZERO,
             icon_key,
             network: None,
+            shell_type: None,
             is_dir,
             is_virtual,
             tags: None,
@@ -545,6 +548,7 @@ impl Entry {
             atime: self.atime,
             icon_key: self.icon_key.clone(),
             network: self.network.clone(),
+            shell_type: self.shell_type.clone(),
             is_dir: self.is_dir,
             is_virtual: self.is_virtual,
             tags: properties.tags,

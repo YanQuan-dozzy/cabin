@@ -78,7 +78,7 @@ impl ExplorerView {
             .nav_root_icon_paths()
             .chain(self.nav_children.values().flatten().map(|(_, path)| path.as_path()))
             .map(Self::nav_key)
-            .chain(self.navigation_items().iter().map(|place| Self::quick_tile_key(&place.path)))
+            .chain(self.navigation_items().iter().map(|place| Self::quick_tile_key(&place.path, self.theme.family())))
             .chain(self.home_file_extensions().map(|extension| nav_file_type_key(&extension)))
             .collect();
         let desktop_keys: HashSet<String> = self
@@ -113,17 +113,24 @@ impl ExplorerView {
         );
     }
 
-    pub(in crate::explorer) fn quick_tile_key(path: &Path) -> String {
-        format!("quick-tile:{}", Self::nav_key(path))
+    pub(in crate::explorer) fn quick_tile_key(path: &Path, family: ThemeFamily) -> String {
+        // 切换观感后，旧任务返回的 Win10 文件夹封面不能覆盖 Win11 的系统图标。
+        format!("quick-tile:{family:?}:{}", Self::nav_key(path))
     }
 
-    /// 卡片要能看到文件夹封面，不能直接把导航树的小图标拉大。网络位置仍用导航图标。
+    /// 平铺卡片使用较大的系统图标，Win10 优先取文件夹封面。网络目录仍复用导航图标。
     pub(in crate::explorer) fn load_quick_tiles(&self, context: &ComponentContext<Self>) {
-        if !self.is_home() || self.theme.family().is_win11() {
+        let family = self.theme.family();
+        if !self.is_home() || self.core.is_searching()
+            || (family.is_win11() && self.core.view_mode() != ViewMode::Tiles)
+        {
             return;
         }
         let Some(host) = self.shell.clone() else { return };
-        let places = self.navigation_items();
+        let mut places = self.navigation_items();
+        if family.is_win11() {
+            places.retain(|place| !self.nav_icons.contains_key(&Self::quick_tile_key(&place.path, family)));
+        }
         if places.is_empty() {
             return;
         }
@@ -135,15 +142,17 @@ impl ExplorerView {
                 }
                 let path = place.path.as_path();
                 let id = EntryId::from(path);
-                let bitmap = if cabin_shell_win::is_local_file_path(path) {
-                    host.thumbnail_for(&id, DETAILS_ICON_PX).ok().flatten()
-                } else if path.parent().is_none() {
-                    None
-                } else {
+                let local = cabin_shell_win::is_local_file_path(path);
+                if !local && path.parent().is_some() {
                     continue;
+                }
+                let bitmap = if local && !family.is_win11() {
+                    host.thumbnail_for(&id, DETAILS_ICON_PX).ok().flatten()
+                } else {
+                    None
                 };
                 if let Some(bitmap) = bitmap.or_else(|| host.icon_for(&id, DETAILS_ICON_PX).ok()) {
-                    icons.insert(Self::quick_tile_key(path), CachedIcon::new(bitmap).png);
+                    icons.insert(Self::quick_tile_key(path, family), CachedIcon::new(bitmap).png);
                 }
             }
             Msg::NavIcons(icons)

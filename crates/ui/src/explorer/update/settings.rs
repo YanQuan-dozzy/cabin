@@ -105,22 +105,10 @@ impl ExplorerView {
         // 回收站的列集合只属于那个位置：落盘时写进入前的全局列，重启 / 新窗口的普通目录
         // 才不会带着「原位置 / 删除日期」。回收站自己的列已按合成键记进 `folder_views`。
         settings.column_set = self.general_columns.clone();
-        if self.recycle_columns.is_some() {
-            // 在回收站里直接关窗口时也要把它的列记住，否则这次的调整会随进程消失。
-            settings.folder_views.remember(
-                super::layout::RECYCLE_VIEW_KEY,
-                FolderView {
-                    mode: self.core.view_mode(),
-                    sort: self.core.sort_spec(),
-                    group: self.core.settings.group_by,
-                    columns: self.core.settings.columns,
-                    column_set: Some(self.core.settings.column_set.clone()),
-                },
-            );
-            // 回收站里的视图与排序同理：它们属于那个位置，不更新全局默认值。
-        } else if !self.core.is_network() && !self.is_gallery() {
-            // 图库的排序是固定语义（拍摄日期倒序），属于那个聚合页，不能当成
-            // 新目录的默认排序写回设置。
+        if let Some((_, widths)) = &self.recycle_columns {
+            settings.columns = *widths;
+        } else if !self.core.is_network() && !self.is_gallery() && !self.core.is_win11_home() {
+            // 聚合页的专用布局和排序不能成为新目录的默认值。
             settings.default_view = self.core.view_mode();
             settings.default_sort = self.core.sort_spec();
         }
@@ -342,7 +330,14 @@ impl ExplorerView {
         let previous_px = self.icon_px;
         self.theme = Theme::from_profile(self.theme.profile, &self.core.settings);
         // 命令可用性和目录视图必须与同一份观感一起切换。
-        self.core.family = self.theme.family();
+        if self.core.family != self.theme.family() {
+            self.core.family = self.theme.family();
+            self.load_quick_tiles(context);
+        }
+        if self.core.is_recycle_bin() {
+            self.enter_recycle_bin_columns();
+            self.schedule_property_scan(context);
+        }
         self.icon_px = self.theme.tokens.icon_px(self.listing_view_mode());
         let geometry_changed = self.icon_px != previous_px;
         if geometry_changed {

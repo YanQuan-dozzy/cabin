@@ -126,6 +126,7 @@ impl ExplorerView {
             Msg::NavToggleThisPc => {
                 self.nav_this_pc_expanded = !self.nav_this_pc_expanded;
             }
+            Msg::NavToggleNetwork => self.toggle_network_tree(context),
             Msg::NavToggleWsl => {
                 self.nav_wsl_expanded = !self.nav_wsl_expanded;
             }
@@ -153,7 +154,14 @@ impl ExplorerView {
             }
             Msg::NavChildren { key, result } => {
                 self.nav_child_loads.remove(&key);
+                if key == NETWORK_KEY && !self.nav_expanded.contains(NETWORK_KEY) {
+                    return;
+                }
                 match result {
+                    // UNC 服务器根不能逐台探测图标，使用统一的计算机图标。
+                    Ok(children) if key == NETWORK_KEY && !children.is_empty() => {
+                        self.nav_children.insert(key, children);
+                    }
                     Ok(children) if !children.is_empty() => {
                         // 先显示子目录，Shell 图标异步回来后替换同一行的占位图标。
                         self.load_nav_icon_batch(
@@ -256,6 +264,9 @@ impl ExplorerView {
                     Ok(ContextMenuOutcome::Properties) => self.begin_properties(context),
                     Ok(ContextMenuOutcome::CustomizeMenu) => self.open_settings(true, context),
                     Ok(ContextMenuOutcome::OpenSelection) => self.open_location(location, context),
+                    Ok(ContextMenuOutcome::Rename) if self.this_pc_drive_for(&location).is_some() => {
+                        self.run_folder_target_command(location, crate::menu::MenuCommand::Rename, context);
+                    }
                     Ok(ContextMenuOutcome::Clipboard(mode)) => {
                         self.copy_items_to_clipboard(mode, vec![location], context);
                     }

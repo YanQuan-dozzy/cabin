@@ -122,8 +122,8 @@ impl ExplorerView {
     /// 卡片 / 行共用的图标：优先取 Shell 位图，其次文件夹占位，最后文档字形。
     pub(in crate::explorer) fn home_icon(&self, path: &Path, folder: bool, edge: f64) -> View {
         let tokens = self.theme.tokens;
-        let large = if folder && !tokens.family.is_win11() {
-            self.nav_icons.get(&Self::quick_tile_key(path))
+        let large = if folder && edge == tokens.home_icon_size {
+            self.nav_icons.get(&Self::quick_tile_key(path, tokens.family))
         } else {
             None
         };

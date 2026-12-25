@@ -11,11 +11,6 @@ use super::super::*;
 /// 列头拖动排序的启动阈值（DIP）。小于它视为点击，用来区分"排序"与"调顺序"。
 const COLUMN_DRAG_THRESHOLD: f64 = 4.0;
 
-/// 回收站在按文件夹视图里的合成键。取它的 Shell 解析名（GUID），
-/// 与任何本地路径都不会冲突，也不必给 `FolderViews` 加一套虚拟位置分支。
-pub(in crate::explorer) const RECYCLE_VIEW_KEY: &str =
-    "::{645FF040-5081-101B-9F08-00AA002F954E}";
-
 impl ExplorerView {
     pub(in crate::explorer) fn update_layout(
         &mut self,

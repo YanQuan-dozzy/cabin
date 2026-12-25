@@ -106,6 +106,16 @@ impl ShellHost {
         self.call(|reply| Job::ItemMenuEntries { items, owner, extended, reply })
     }
 
+    /// 在 Shell STA 上读取网络计算机的系统命令，一步模式还返回本机扩展。
+    pub fn network_menu_entries(
+        &self,
+        item: EntryId,
+        owner: isize,
+        one_step: bool,
+    ) -> PortResult<Vec<cabin_core::menu::ShellEntry>> {
+        self.call(|reply| Job::NetworkMenuEntries { item, owner, one_step, reply })
+    }
+
     /// 枚举文件夹背景菜单里的系统项（一步模式内联用，同样在 Shell STA 上执行）。
     pub fn background_menu_entries(
         &self,
@@ -409,6 +419,15 @@ impl ShellHost {
 
     /// 每项的布尔值指示是否仅允许快速属性。按需文件避免读取内容。
     pub fn entry_property_batch(&self, ids: Vec<(EntryId, bool)>) -> PortResult<Vec<EntryPropertyText>> {
-        self.call(|reply| Job::EntryProperties { ids, reply })
+        self.read_column_batch(ids, ColumnRead::General)
+    }
+
+    /// 按当前视图的属性范围整批读取，虚拟项目始终以 PIDL 定位。
+    pub fn read_column_batch(
+        &self,
+        ids: Vec<(EntryId, bool)>,
+        mode: ColumnRead,
+    ) -> PortResult<Vec<EntryPropertyText>> {
+        self.call(|reply| Job::EntryProperties { ids, mode, reply })
     }
 }

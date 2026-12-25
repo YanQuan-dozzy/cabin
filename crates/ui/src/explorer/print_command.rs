@@ -78,6 +78,11 @@ impl ExplorerView {
             self.print_command.enabled = enabled;
             // 右键也会改变选择，刚打开菜单时 Shell 很可能还没返回能力。
             if let Some(menu) = &mut self.menu {
+                // 导航窗格文件夹的目标菜单里「打印」固定置灰（目录不可打印），
+                // 不能被当前选区里文件的打印能力误启。
+                if menu.target.is_some() {
+                    return;
+                }
                 for row in &mut menu.rows {
                     if let crate::menu::MenuRow::Item(item) = row {
                         if item.command == Some(crate::menu::MenuCommand::Print(generation)) {

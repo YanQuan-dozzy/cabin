@@ -35,6 +35,14 @@ impl ExplorerView {
     ) -> View {
         let tokens = self.theme.tokens;
         let icon = self.home_icon(path, false, tokens.details_row_icon_size);
+        // 显示名跟随「文件扩展名」，类型筛选、打开和右键仍使用完整路径。
+        let label = if !self.core.settings.show_known_extensions
+            && cabin_core::entry::extension_of(label).is_some_and(|ext| cabin_shell_win::is_known_extension(&ext))
+        {
+            cabin_core::entry::display_stem(label)
+        } else {
+            label
+        };
         let date = used
             .map(|time| crate::format::timestamp(cabin_core::FileTime::from_system_time(time)))
             .unwrap_or_default();
@@ -135,20 +143,35 @@ impl ExplorerView {
     }
 
     /// 快速访问卡片：图标 + 名称 + 位置描述 + 图钉（仅固定项）。
-    pub(in crate::explorer) fn home_tile(&self, sender: &LocalSender<Msg>, place: &NavPlace) -> Border {
+    pub(super) fn home_tile(&self, sender: &LocalSender<Msg>, place: &NavPlace, content: bool) -> Border {
         let tokens = self.theme.tokens;
         let win11 = tokens.family.is_win11();
-        let edge = tokens.home_icon_size;
-        let name_size = if win11 { tokens.font_size_ui } else { tokens.tile_font_size };
-        let location_size = if win11 { tokens.font_size_secondary } else { tokens.tile_font_size };
+        let edge = if content { ViewMode::Content.icon_size() as f64 } else { tokens.home_icon_size };
+        let name_size = if win11 { tokens.file_font_size } else { tokens.tile_font_size };
         let icon = self.home_icon(&place.path, true, edge);
-        let mut lines: Vec<View> = vec![TextBlock::new()
+        let name = TextBlock::new()
             .text(&place.name)
             .font_size(name_size)
             .foreground(color(tokens.palette.text_primary))
             .text_trimming(TextTrimming::CharacterEllipsis)
-            .max_lines(1)
-            .into()];
+            .max_lines(1);
+        let pin = || FontIcon::new()
+            .glyph(self.theme.glyph(IconRef::Pin).to_string())
+            .horizontal_alignment(HorizontalAlignment::Left)
+            .font_size(tokens.font_size_secondary)
+            .foreground(color(if win11 { tokens.palette.text_secondary } else { tokens.palette.placeholder }));
+        let pinned = place.pinned == Some(true);
+        // 内容行把图钉移到名称右侧，避免单列布局还要为每项保留第三行。
+        let first: View = if content && pinned {
+            Grid::new()
+                .columns([GridLength::STAR, GridLength::Auto])
+                .column_spacing(tokens.icon_gap)
+                .children((name, pin().grid_column(1)))
+                .into()
+        } else {
+            name.into()
+        };
+        let mut lines = vec![first];
         let location = if win11 {
             self.home_location_text(&place.path)
         } else {
@@ -158,25 +181,20 @@ impl ExplorerView {
             lines.push(
                 TextBlock::new()
                     .text(location)
-                    .font_size(location_size)
+                    .font_size(name_size)
                     .foreground(color(tokens.palette.text_secondary))
                     .text_trimming(TextTrimming::CharacterEllipsis)
                     .max_lines(1)
                     .into(),
             );
         }
-        if place.pinned == Some(true) {
-            lines.push(
-                FontIcon::new()
-                    .glyph(self.theme.glyph(IconRef::Pin).to_string())
-                    .horizontal_alignment(HorizontalAlignment::Left)
-                    .font_size(tokens.font_size_secondary)
-                    .foreground(color(if win11 { tokens.palette.text_secondary } else { tokens.palette.placeholder }))
-                    .into(),
-            );
-        } else if !win11 {
+        if !content {
             // 未固定项也预留图钉行，同排名称和位置才会对齐。
-            lines.push(Border::new().height(tokens.font_size_secondary).into());
+            lines.push(if pinned {
+                pin().into()
+            } else {
+                Border::new().height(tokens.font_size_secondary).into()
+            });
         }
         let open = sender.callback({
             let target = place.path.clone();
@@ -185,6 +203,6 @@ impl ExplorerView {
         let tile = home_icon_and_lines(icon, edge, lines, &place.name, open, &tokens);
         // 最小高度包含拖放边框。同排其余卡片跟随内容最高的一格。
         self.home_button(sender, &place.path, &place.name, HomeItemKind::Folder, tile, true)
-            .min_height(tokens.home_tile_height)
+            .min_height(if content { tokens.list_row_height } else { tokens.home_tile_height })
     }
 }

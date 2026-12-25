@@ -1,6 +1,47 @@
 use super::*;
 
+/// 只有 Shell 确认过服务器名的设备才有可浏览的 UNC 根，打印机等留在网络页。
+fn network_children(entries: Vec<Entry>) -> Vec<(String, PathBuf)> {
+    let mut seen = HashSet::new();
+    let mut children: Vec<_> = entries.into_iter().filter_map(|entry| {
+        let server = entry.network.as_ref()?.server.as_deref()?;
+        if !seen.insert(server.to_lowercase()) {
+            return None;
+        }
+        Some((entry.name().to_owned(), entry.navigation_target().as_path()?.to_owned()))
+    }).collect();
+    children.sort_by_cached_key(|(label, _)| label.to_lowercase());
+    children
+}
+
 impl ExplorerView {
+    /// 展开才请求网络发现。折叠时丢弃结果，再次展开可复用仍在进行的同一轮发现。
+    pub(in crate::explorer) fn toggle_network_tree(&mut self, context: &ComponentContext<Self>) {
+        use cabin_core::ShellPort;
+        if self.nav_expanded.remove(NETWORK_KEY) {
+            self.nav_children.remove(NETWORK_KEY);
+            return;
+        }
+        self.nav_expanded.insert(NETWORK_KEY.to_owned());
+        if self.nav_child_loads.contains_key(NETWORK_KEY) {
+            return;
+        }
+        let shell = self.shell.clone();
+        let task = context.spawn_background(move |_| {
+            let cancel = CancelToken::new();
+            let result = match shell {
+                Some(host) => host.enum_folder(&EntryId::Network, &cancel)
+                    .map(network_children).map_err(|error| error.to_string()),
+                None => Ok(cabin_shell_win::network_servers(&cancel).into_iter().map(|name| {
+                    let path = PathBuf::from(format!(r"\\{name}"));
+                    (name, path)
+                }).collect()),
+            };
+            Msg::NavChildren { key: NETWORK_KEY.to_owned(), result }
+        });
+        self.nav_child_loads.insert(NETWORK_KEY.to_owned(), task);
+    }
+
     /// 展开导航树，把当前文件夹露出来（原生进入目录时默认这样做）。
     ///
     /// 只展开祖先、不展开当前目录本身：原生让当前文件夹处于选中态，
@@ -282,5 +323,29 @@ impl ExplorerView {
             }
             Err(error) => tracing::warn!(%error, "WSL 枚举失败，导航窗格不显示 Linux 节点"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cabin_core::entry::{FileAttrs, NetworkDevice};
+
+    #[test]
+    fn network_tree_uses_only_distinct_confirmed_servers() {
+        let entry = |label: &str, server: Option<&str>| {
+            Entry::new(EntryId::Network, label, Arc::new(EntryId::Network), FileAttrs::DIRECTORY)
+                .with_network_device(NetworkDevice {
+                    category: "设备".into(), server: server.map(str::to_owned), webpage: None,
+                })
+        };
+        let children = network_children(vec![
+            entry("Office", Some("PC-2")), entry("Printer", None),
+            entry("duplicate", Some("pc-2")), entry("Desk", Some("PC-1")),
+        ]);
+        assert_eq!(children, [
+            ("Desk".to_owned(), PathBuf::from(r"\\PC-1")),
+            ("Office".to_owned(), PathBuf::from(r"\\PC-2")),
+        ]);
     }
 }

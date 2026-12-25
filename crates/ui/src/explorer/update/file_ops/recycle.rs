@@ -1,53 +1,58 @@
 use super::*;
 
 impl ExplorerView {
-    /// 回收站：把项还原回原位置。`all` 为真时还原当前页全部（原生「还原所有项目」）。
+    pub(in crate::explorer) fn recycle_actions_enabled(&self) -> bool {
+        self.core.is_recycle_bin() && !self.loading && self.error.is_none()
+            && !self.core.all_entries().is_empty()
+    }
+
+    /// 还原范围由按钮生成时的选区决定，不能在处理消息时把消失的选区扩大为全部。
     pub(in crate::explorer) fn restore_from_recycle(&mut self, all: bool, context: &ComponentContext<Self>) {
-        let items: Vec<EntryId> = if all {
-            self.core
-                .visible_entries()
-                .iter()
-                .map(|entry| entry.id.clone())
-                .collect()
-        } else {
-            self.core.selected_ids()
-        };
+        if !self.recycle_actions_enabled() {
+            return;
+        }
+        let items = self.core.recycle_restore_targets(all);
         if items.is_empty() {
-            self.notice = Some(if all {
-                tr("回收站里没有可还原的项目").to_string()
-            } else {
-                tr("先选择要还原的项目").to_string()
+            self.notice = Some(tr("先选择要还原的项目").to_string());
+            return;
+        }
+        if all {
+            self.dialog = Some(DialogState {
+                kind: DialogKind::RestoreAll { items },
+                draft: String::new(),
             });
+        } else {
+            self.restore_recycle_items(items, context);
+        }
+    }
+
+    pub(super) fn restore_recycle_items(&mut self, items: Vec<EntryId>, context: &ComponentContext<Self>) {
+        if !self.recycle_actions_enabled() {
             return;
         }
         let Some(host) = self.shell.clone() else {
             self.notice = Some(tr("Shell 线程不可用，无法还原").to_string());
             return;
         };
-        let count = items.len();
-        self.pending_notice = Some(tr_args("已还原 {count} 个项目", &[("count", &count.to_string())]));
         let owner = self.hwnd;
         context.spawn_background(move |_| {
-            let error = host
-                .restore_from_recycle_with_owner(owner, &items)
-                .err()
-                .map(|error| file_operation_notice("还原", &error));
-            Msg::OpDone {
-                refresh: true,
-                clear_clipboard: false,
-                error,
-                undo: None,
-            }
+            Msg::RecycleRestored(host.restore_from_recycle_with_owner(owner, &items))
         });
     }
     pub(in crate::explorer) fn begin_empty_recycle_bin(&mut self) {
-        let count = self.core.visible_entries().len();
+        if !self.recycle_actions_enabled() {
+            return;
+        }
+        let count = self.core.all_entries().len();
         self.dialog = Some(DialogState {
             kind: DialogKind::EmptyRecycleBin { count },
             draft: String::new(),
         });
     }
     pub(in crate::explorer) fn empty_recycle_bin(&mut self, context: &ComponentContext<Self>) {
+        if !self.recycle_actions_enabled() {
+            return;
+        }
         let Some(host) = self.shell.clone() else {
             self.notice = Some(tr("Shell 线程不可用，无法清空回收站").to_string());
             return;

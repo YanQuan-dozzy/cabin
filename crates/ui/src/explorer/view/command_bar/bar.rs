@@ -40,13 +40,13 @@ impl ExplorerView {
     ///
     /// 根据可用宽度逐档减项，并把移出的命令收进「更多」。
     pub(in crate::explorer) fn command_bar(&self, context: &mut ViewContext<Self>, row: i32) -> View {
-        let tokens = self.theme.tokens;
+        let tokens = self.command_bar_tokens();
         let enabled = |id: CommandId| self.core.command_state(id).enabled;
-        let collapsed = self.command_area_collapsed;
         let CommandBarLayout {
             density,
-            available,
-            details_active,
+            show_expand,
+            show_details,
+            recycle,
             primary_has_label,
             primary_width,
             right_width,
@@ -65,12 +65,12 @@ impl ExplorerView {
         let details = (
             "详细信息",
             CommandIcon::Details {
-                active: details_active,
+                active: self.core.settings.details_pane,
             },
             context.callback(|_: ()| Msg::ToggleDetailsPane),
         );
         // 原生右端只放当前窗格这一枚开关：另一个窗格从「查看」菜单进入。
-        let primary = if details_active { details } else { preview_pane };
+        let primary = if show_details { details } else { preview_pane };
         let new_item = context.callback(|_: ()| Msg::NewItemMenu);
         let sort = context.callback(|_: ()| Msg::SortMenu);
         let view = context.callback(|_: ()| Msg::ViewMenu);
@@ -111,8 +111,12 @@ impl ExplorerView {
             (CommandIcon::Delete, CommandId::Delete, delete),
         ];
 
+        let mut more_button = command_button(&tokens);
+        if self.menu.as_ref().is_some_and(OpenMenu::is_recycle_more) {
+            more_button = more_button.background(color(tokens.palette.row_hover));
+        }
         let more: View = command_bar_tooltip(
-            command_button(&tokens)
+            more_button
                 .width(tokens.command_button_width)
                 .automation_name(tr("更多"))
                 .content(command_icon(CommandIcon::More, true, &tokens))
@@ -176,191 +180,62 @@ impl ExplorerView {
             .spacing(tokens.icon_gap * 1.5)
             .vertical_alignment(VerticalAlignment::Center)
             .horizontal_alignment(HorizontalAlignment::Left);
-        // 回收站是上下文命令栏：原生只给「还原」与「清空回收站」，文件管理类命令
-        // 仍留在「…」里，能力不丢但不再占据主位。
-        let left: View = if self.core.folder_kind() == FolderKind::RecycleBin {
-            let restore = context.callback(|_: ()| Msg::RestoreFromRecycle { all: false });
-            let empty = context.callback(|_: ()| Msg::EmptyRecycleBin);
-            // 没有选中项就没有可还原的：与原生置灰一致。
-            let can_restore = !self.core.selection.is_empty();
-            match density {
-                CommandBarDensity::Full | CommandBarDensity::Icons => {
-                    let mut row = vec![
-                        command_bar_label(
-                            "还原",
-                            "还原选定的项目",
-                            CommandIcon::Restore,
-                            false,
-                            can_restore,
-                            &tokens,
-                            restore,
-                        ),
-                        command_bar_label(
-                            "清空回收站",
-                            "清空回收站",
-                            CommandIcon::Delete,
-                            false,
-                            true,
-                            &tokens,
-                            empty,
-                        ),
-                        command_bar_separator(&tokens),
-                    ];
-                    if let Some(search) = search_controls {
-                        row.push(search);
-                        row.push(command_bar_separator(&tokens));
-                    }
-                    row.push(more);
-                    groups.children(row).into()
-                }
-                CommandBarDensity::Minimal => {
-                    let mut row = vec![
-                        command_bar_icon(
-                            "还原",
-                            "还原选定的项目",
-                            CommandIcon::Restore,
-                            can_restore,
-                            &tokens,
-                            restore,
-                        ),
-                        command_bar_icon(
-                            "清空回收站",
-                            "清空回收站",
-                            CommandIcon::Delete,
-                            true,
-                            &tokens,
-                            empty,
-                        ),
-                        command_bar_separator(&tokens),
-                    ];
-                    if let Some(search) = search_controls {
-                        row.push(search);
-                        row.push(command_bar_separator(&tokens));
-                    }
-                    row.push(more);
-                    groups.children(row).into()
-                }
-                // 折叠或极窄窗口：只留「展开命令栏（如已折叠）+ …」，
-                // 还原 / 清空从「…」菜单进入，与普通目录的收法一致。
-                CommandBarDensity::Overflow => {
-                    let expand_label = "展开命令栏";
-                    let expand_width = command_bar_label_width(expand_label, false, &tokens);
-                    let mut controls = Vec::with_capacity(2);
-                    if collapsed
-                        && available >= expand_width + tokens.command_button_width
-                            + tokens.icon_gap * 1.5 + right_width
-                    {
-                        controls.push(command_bar_label(
-                            expand_label,
-                            expand_label,
-                            CommandIcon::ChevronDown,
-                            false,
-                            true,
-                            &tokens,
-                            context.callback(|_: ()| Msg::CommandAreaCollapsed(false)),
-                        ));
-                    }
-                    controls.push(more);
-                    groups.children(controls).into()
-                }
+        let mut controls = Vec::new();
+        if density == CommandBarDensity::Overflow {
+            let expand_label = "展开命令栏";
+            if show_expand {
+                controls.push(command_bar_label(
+                    expand_label, expand_label, CommandIcon::ChevronDown, false, true, &tokens,
+                    context.callback(|_: ()| Msg::CommandAreaCollapsed(false)),
+                ));
             }
         } else {
-            match density {
-                CommandBarDensity::Full => {
-                    let mut row = vec![
-                        command_bar_label("新建", "新建", CommandIcon::New, true, can_create, &tokens, new_item),
-                        command_bar_separator(&tokens),
-                        icon_group(&all_icons),
-                        command_bar_separator(&tokens),
-                        command_bar_label("排序", SORT_TIP, CommandIcon::Sort, true, true, &tokens, sort),
-                        command_bar_label("查看", VIEW_TIP, CommandIcon::View, true, true, &tokens, view),
-                    ];
-                    if home_filter {
-                        row.push(command_bar_label(
-                            "筛选器",
-                            "筛选器",
-                            CommandIcon::Filter,
-                            true,
-                            true,
-                            &tokens,
-                            filter.clone(),
-                        ));
-                    }
-                    row.push(command_bar_separator(&tokens));
-                    if let Some(search) = search_controls {
-                        row.push(search);
-                        row.push(command_bar_separator(&tokens));
-                    }
-                    row.push(more);
-                    groups.children(row).into()
+            // 回收站沿用普通命令组和分隔线，只在「查看」之后追加清空与还原。
+            let action = |name, tip, icon, chevron, enabled, callback| {
+                if density == CommandBarDensity::Full {
+                    command_bar_label(name, tip, icon, chevron, enabled, &tokens, callback)
+                } else {
+                    command_bar_icon(name, tip, icon, enabled, &tokens, callback)
                 }
-                // 第二档只收文字：下拉按钮的文案收成图标，四组分隔关系不变。
-                CommandBarDensity::Icons => {
-                    let mut row = vec![
-                        command_bar_icon("新建", "新建", CommandIcon::New, can_create, &tokens, new_item),
-                        command_bar_separator(&tokens),
-                        icon_group(&all_icons),
-                        command_bar_separator(&tokens),
-                        command_bar_icon("排序", SORT_TIP, CommandIcon::Sort, true, &tokens, sort),
-                        command_bar_icon("查看", VIEW_TIP, CommandIcon::View, true, &tokens, view),
-                    ];
-                    if home_filter {
-                        row.push(command_bar_icon(
-                            "筛选器",
-                            "筛选器",
-                            CommandIcon::Filter,
-                            true,
-                            &tokens,
-                            filter.clone(),
-                        ));
-                    }
-                    row.push(command_bar_separator(&tokens));
-                    if let Some(search) = search_controls {
-                        row.push(search);
-                        row.push(command_bar_separator(&tokens));
-                    }
-                    row.push(more);
-                    groups.children(row).into()
+            };
+            controls.push(action("新建", "新建", CommandIcon::New, true, can_create, new_item));
+            controls.push(command_bar_separator(&tokens));
+            let minimal = density == CommandBarDensity::Minimal;
+            controls.push(icon_group(if minimal { &all_icons[..3] } else { &all_icons }));
+            controls.push(command_bar_separator(&tokens));
+            if !minimal {
+                // 主页保留 Shell 返回的顺序，查看按钮直接反映快速访问的排布。
+                let view_icon = if home_filter {
+                    CommandIcon::home_layout(self.core.view_mode())
+                } else {
+                    CommandIcon::View
+                };
+                controls.push(action("排序", SORT_TIP, CommandIcon::Sort, true, !home_filter, sort));
+                controls.push(action("查看", VIEW_TIP, view_icon, true, true, view));
+                if home_filter {
+                    controls.push(action("筛选器", "筛选器", CommandIcon::Filter, true, true, filter));
                 }
-                // 第三档只留「新建 + 剪切 / 复制 / 粘贴 + …」，其余命令进溢出菜单。
-                CommandBarDensity::Minimal => {
-                    let mut row = vec![
-                        command_bar_icon("新建", "新建", CommandIcon::New, can_create, &tokens, new_item),
-                        command_bar_separator(&tokens),
-                        icon_group(&all_icons[..3]),
-                        command_bar_separator(&tokens),
-                    ];
-                    if let Some(search) = search_controls {
-                        row.push(search);
-                        row.push(command_bar_separator(&tokens));
-                    }
-                    row.push(more);
-                    groups.children(row).into()
-                }
-                CommandBarDensity::Overflow => {
-                    let expand_label = "展开命令栏";
-                    let expand_width = command_bar_label_width(expand_label, false, &tokens);
-                    let mut controls = Vec::with_capacity(2);
-                    if collapsed
-                        && available >= expand_width + tokens.command_button_width
-                            + tokens.icon_gap * 1.5 + right_width
-                    {
-                        controls.push(command_bar_label(
-                            expand_label,
-                            expand_label,
-                            CommandIcon::ChevronDown,
-                            false,
-                            true,
-                            &tokens,
-                            context.callback(|_: ()| Msg::CommandAreaCollapsed(false)),
-                        ));
-                    }
-                    controls.push(more);
-                    groups.children(controls).into()
-                }
+                controls.push(command_bar_separator(&tokens));
             }
-        };
-
+            if let Some(actions) = recycle {
+                let label = actions.restore_label();
+                controls.push(action(
+                    EMPTY_BIN, EMPTY_BIN, CommandIcon::Delete, false, actions.enabled,
+                    context.callback(|_: ()| Msg::EmptyRecycleBin),
+                ));
+                controls.push(action(
+                    label, label, CommandIcon::Restore, false, actions.enabled,
+                    context.callback(move |_: ()| Msg::RestoreFromRecycle { all: actions.all }),
+                ));
+                controls.push(command_bar_separator(&tokens));
+            }
+            if let Some(search) = search_controls {
+                controls.push(search);
+                controls.push(command_bar_separator(&tokens));
+            }
+        }
+        controls.push(more);
+        let left: View = groups.children(controls).into();
         let left = if show_wallpaper {
             StackPanel::new()
                 .orientation(Orientation::Horizontal)
@@ -386,7 +261,7 @@ impl ExplorerView {
         let mut controls = vec![left];
         if primary_width > 0.0 {
             let (label, icon, invoke) = primary;
-            let tip = if details_active { DETAILS_TIP } else { PREVIEW_TIP };
+            let tip = if show_details { DETAILS_TIP } else { PREVIEW_TIP };
             let button = if primary_has_label {
                 command_bar_label(label, tip, icon, false, true, &tokens, invoke)
             } else {
@@ -419,16 +294,21 @@ impl ExplorerView {
             )
             .into()
     }
-    /// 主页专属的「筛选器」是否出现在命令栏。
-    ///
-    /// 原生只在 Win11 主页显示；进入搜索结果后由「搜索选项」接管筛选，不再重复。
-    pub(in crate::explorer) fn shows_home_type_filter(&self) -> bool {
-        self.theme.family().is_win11() && self.is_home() && !self.core.is_searching()
+    fn command_bar_tokens(&self) -> Tokens {
+        if self.core.is_recycle_bin() && !self.command_area_collapsed {
+            self.theme.tokens.recycle_bin_command_bar()
+        } else {
+            self.theme.tokens
+        }
     }
 
     pub(in crate::explorer) fn command_bar_layout(&self) -> CommandBarLayout {
-        let tokens = self.theme.tokens;
-        let home_filter = self.shows_home_type_filter();
+        let tokens = self.command_bar_tokens();
+        let home_filter = self.core.is_win11_home();
+        let recycle = self.core.is_recycle_bin().then(|| RecycleActions {
+            all: self.core.selection.is_empty(),
+            enabled: self.recycle_actions_enabled(),
+        });
         let available = (self.viewport_width - tokens.icon_gap * 2.0).max(0.0);
         // 折叠后命令栏只剩「展开 + …」，搜索按钮也一并收进溢出菜单。
         let search = if self.core.is_searching() && !self.command_area_collapsed {
@@ -440,11 +320,12 @@ impl ExplorerView {
         let density = if self.command_area_collapsed {
             CommandBarDensity::Overflow
         } else {
-            CommandBarDensity::for_width(self.viewport_width - search_budget, home_filter, &tokens)
+            CommandBarDensity::with_context(self.viewport_width - search_budget, home_filter, recycle, &tokens)
         };
-        let left_width = command_bar_left_width(density, home_filter, &tokens) + search_budget;
-        let details_active = self.core.settings.details_pane && !self.preview.visible;
-        let label = if details_active { "详细信息" } else { "预览" };
+        let extra = recycle.map_or(0.0, |actions| actions.extra_width(density, &tokens));
+        let left_width = command_bar_left_width(density, home_filter, &tokens) + search_budget + extra;
+        let show_details = (self.core.settings.details_pane || recycle.is_some()) && !self.preview.visible;
+        let label = if show_details { "详细信息" } else { "预览" };
         let label_width = command_bar_label_width(label, false, &tokens);
         let primary_has_label =
             density.preview_has_label() && available >= left_width + label_width;
@@ -452,11 +333,11 @@ impl ExplorerView {
             label_width
         } else {
             density
-                .preview_width(available - search_budget, home_filter, &tokens)
+                .preview_width(available - search_budget - extra, home_filter, &tokens)
                 .min(tokens.command_button_width)
         };
         let right_width = primary_width;
-        let wallpaper_available = self.core.single_selected().is_some_and(|entry| {
+        let wallpaper_available = recycle.is_none() && self.core.single_selected().is_some_and(|entry| {
             entry.id.as_path().is_some()
                 && preview::kind_for(&entry.name, entry.is_dir) == PreviewKind::Image
         });
@@ -465,10 +346,15 @@ impl ExplorerView {
             && density == CommandBarDensity::Full
             && available >= left_width + tokens.icon_gap + wallpaper_width + right_width;
 
+        let expand_width = command_bar_label_width("展开命令栏", false, &tokens) + tokens.icon_gap * 1.5;
+        let show_expand = self.command_area_collapsed
+            && available >= expand_width + tokens.command_button_width + right_width;
         CommandBarLayout {
             density,
-            available,
-            details_active,
+            show_expand,
+            show_details,
+            recycle,
+            more_right: tokens.icon_gap + left_width + if show_expand { expand_width } else { 0.0 },
             primary_has_label,
             primary_width,
             right_width,

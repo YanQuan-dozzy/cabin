@@ -115,6 +115,21 @@ impl ExplorerView {
         self.bump_rows();
         self.queue_rename_focus(context, 0);
     }
+    /// 导航窗格行的重命名：目标不在当前列表里，走对话框（`FileOp::Rename` 直接按路径改名）。
+    pub(in crate::explorer) fn begin_rename_target(&mut self, item: EntryId) {
+        let Some(name) = item
+            .as_path()
+            .and_then(Path::file_name)
+            .map(|name| name.to_string_lossy().into_owned())
+        else {
+            return;
+        };
+        self.dialog = Some(DialogState {
+            kind: DialogKind::Rename { item, original: name.clone() },
+            draft: name,
+        });
+    }
+
     /// 提交行内改名：先做与对话框相同的校验，失败就留在编辑态并在状态栏说明原因。
     pub(in crate::explorer) fn commit_inline_rename(&mut self, context: &ComponentContext<Self>) {
         let Some(mut rename) = self.rename.take() else {

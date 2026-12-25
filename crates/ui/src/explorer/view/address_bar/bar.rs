@@ -174,7 +174,7 @@ impl ExplorerView {
             // 原生在左端图标与第一段之间还有一条分隔箭头（`🖥 › 此电脑 › …`）。
             // 盘符路径前面是「此电脑」段，WSL 路径前面是「Linux」段，两者都有。
             let leading_chevron = if refresh_in_nav {
-                self.is_this_pc() || self.current_path()
+                self.is_this_pc() || self.core.is_recycle_bin() || self.current_path()
                     .is_some_and(|path| is_drive_path(&path) || breadcrumb::is_wsl_path(&path))
             } else {
                 self.is_home()
@@ -280,6 +280,13 @@ impl ExplorerView {
 
     pub(in crate::explorer) fn address_location_icon(&self) -> View {
         let tokens = self.theme.tokens;
+        if tokens.family.is_win11() && self.core.is_recycle_bin() {
+            return SymbolIcon::new()
+                .symbol(Symbol::Remote)
+                .horizontal_alignment(HorizontalAlignment::Center)
+                .vertical_alignment(VerticalAlignment::Center)
+                .into();
+        }
         if self.is_gallery() {
             return FontIcon::new()
                 .glyph(self.theme.glyph(IconRef::Gallery).to_string())

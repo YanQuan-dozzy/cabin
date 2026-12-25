@@ -110,6 +110,14 @@ impl std::fmt::Debug for AppCore {
     }
 }
 
+/// 回收站枚举不提供的基本属性。缺失字段不能抹掉先前已读到的值。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RecycleDetails {
+    pub size: Option<u64>,
+    pub modified: Option<FileTime>,
+    pub item_type: Option<Arc<str>>,
+}
+
 /// 一批属性回填：条目身份 + Shell 读到的展示文本与拍摄日期。
 ///
 /// 用命名结构体而不是元组：属性列还会增加，调用点按字段写比数位置清楚。
@@ -135,6 +143,7 @@ pub struct EntryPropertyPatch {
     pub original_location: Option<Arc<str>>,
     /// 回收站项的删除时间（`System.Recycle.DateDeleted`）。
     pub date_deleted: FileTime,
+    pub recycle: Option<RecycleDetails>,
     /// 追加属性列的展示文本与排序键（见 `Entry::extras`）。
     pub extras: Vec<(crate::settings::ColumnId, crate::columns::ExtraValue)>,
     pub sharing: crate::entry::SharingInfo,
@@ -452,6 +461,7 @@ mod tests {
                 subject: None,
                 original_location: None,
                 date_deleted: FileTime::ZERO,
+                recycle: None,
                 extras: Vec::new(),
                 sharing: Default::default(),
             },
@@ -470,6 +480,7 @@ mod tests {
                 subject: None,
                 original_location: None,
                 date_deleted: FileTime::ZERO,
+                recycle: None,
                 extras: Vec::new(),
                 sharing: Default::default(),
             },
@@ -501,6 +512,7 @@ mod tests {
                 subject: None,
                 original_location: None,
                 date_deleted: FileTime::ZERO,
+                recycle: None,
                 extras: Vec::new(),
                 sharing: Default::default(),
             },
@@ -519,6 +531,7 @@ mod tests {
                 subject: None,
                 original_location: None,
                 date_deleted: FileTime::ZERO,
+                recycle: None,
                 extras: Vec::new(),
                 sharing: Default::default(),
             },
@@ -932,6 +945,73 @@ mod tests {
         assert!(!core.command_state(CommandId::Rename).enabled);
         core.selection.set_single(0);
         assert!(core.command_state(CommandId::Rename).enabled);
+    }
+
+    #[test]
+    fn recycle_restore_all_includes_filtered_items_but_never_search_hits() {
+        struct OnlyA;
+        impl EntryFilter for OnlyA {
+            fn matches(&self, entry: &Entry) -> bool {
+                entry.name() == "a"
+            }
+        }
+        let mut core = core();
+        core.open_tab(EntryId::RecycleBin, "回收站");
+        let a = make("a", false, false);
+        let b = make("b", false, false);
+        let id = a.id.clone();
+        core.apply_snapshot(vec![a, b]);
+        core.set_entry_filter(Some(Box::new(OnlyA)));
+        assert!(core.recycle_restore_targets(false).is_empty());
+        core.selection.set_single(0);
+        assert_eq!(core.recycle_restore_targets(false), [id]);
+        assert_eq!(core.recycle_restore_targets(true).len(), 2);
+        core.begin_search();
+        assert!(core.recycle_restore_targets(true).is_empty());
+    }
+
+    #[test]
+    fn recycle_properties_fill_numeric_columns_and_keep_selection_after_resort() {
+        let mut core = core();
+        core.open_tab(EntryId::RecycleBin, "回收站");
+        let mut a = make("a", false, false);
+        a.parent = Arc::new(EntryId::RecycleBin);
+        let id = a.id.clone();
+        core.apply_snapshot(vec![a, make("b", false, false)]);
+        core.selection.set_single(0);
+        core.toggle_sort(crate::sort::SortKey::Size);
+        let mut patch = EntryPropertyPatch {
+            id: id.clone(),
+            tags: None,
+            authors: None,
+            title: None,
+            date_taken: FileTime::ZERO,
+            rating: 0,
+            copyright: None,
+            artist: None,
+            album: None,
+            duration: 0,
+            comments: None,
+            subject: None,
+            original_location: Some(Arc::from("C:\\temp")),
+            date_deleted: FileTime(400),
+            recycle: Some(RecycleDetails {
+                size: Some(2049),
+                modified: Some(FileTime(300)),
+                item_type: Some(Arc::from("文本文档")),
+            }),
+            extras: Vec::new(),
+            sharing: Default::default(),
+        };
+        assert!(core.apply_entry_properties(std::slice::from_ref(&patch)));
+        assert_eq!(core.selected_ids(), [id]);
+        let entry = core.single_selected().expect("保留所选项");
+        assert_eq!(entry.size, 2049);
+        assert_eq!(entry.mtime, FileTime(300));
+        assert_eq!(entry.shell_type.as_deref(), Some("文本文档"));
+        assert_eq!(entry.date_deleted, FileTime(400));
+        patch.recycle = Some(RecycleDetails::default());
+        assert!(!core.apply_entry_properties(&[patch]));
     }
 
     /// 回收站不是可写位置，但「删除」在那里是永久删除：命令状态必须放行这一条。
@@ -1654,6 +1734,7 @@ mod tests {
             subject: Some(Arc::from("季度汇报")),
             original_location: Some(Arc::from(r"D:\回收\a.txt")),
             date_deleted: FileTime(133_000_000_000_000_000),
+            recycle: None,
             extras: vec![(
                 crate::settings::ColumnId::CameraModel,
                 crate::columns::ExtraValue::from_value(

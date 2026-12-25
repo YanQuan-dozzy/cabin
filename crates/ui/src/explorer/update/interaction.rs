@@ -147,7 +147,9 @@ impl ExplorerView {
                         self.bump_rows();
                         self.sync_preview(context);
                     }
-                    self.queue_background_menu(context, Some((window_x, window_y)));
+                    self.queue_background_menu(
+                        context, Some((window_x, window_y)), modifiers.contains(InputModifiers::SHIFT),
+                    );
                     return;
                 }
                 if !left {

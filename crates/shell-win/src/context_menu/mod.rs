@@ -66,7 +66,12 @@ use crate::pidl;
 
 mod mixed;
 mod namespace_commands;
+mod network;
+mod network_background;
 pub use namespace_commands::{NamespaceCommand, invoke_namespace_command};
+pub use network::{NetworkAction, NetworkNavAction, invoke_network_entry, network_context_menu, network_navigation_menu};
+pub use network_background::{invoke_network_background_entry, network_background_menu};
+pub(crate) use network::network_menu_entries;
 
 
 mod api;

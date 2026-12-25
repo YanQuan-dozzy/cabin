@@ -73,6 +73,7 @@ mod native_paste;
 mod netdrive;
 mod netpath;
 mod newitem;
+pub mod office_preview;
 mod open;
 mod openwith;
 pub mod pdf;
@@ -145,7 +146,9 @@ pub use colmenu::{
 pub use context_menu::{
     NamespaceCommand, background_menu, background_menu_entries, context_menu,
     cursor_screen_position, invoke_background_entry, invoke_item_entry, invoke_namespace_command,
-    item_menu_entries, show_archive_extract_dialog,
+    item_menu_entries, show_archive_extract_dialog, NetworkAction, invoke_network_entry,
+    network_context_menu, invoke_network_background_entry, network_background_menu,
+    NetworkNavAction, network_navigation_menu,
 };
 pub use archive_wizard::archive_wizard_registered;
 pub use favorites::{explorer_shows_home_recommendations, file_favorite_menu};
@@ -157,13 +160,14 @@ pub use instance::{
 };
 pub use navmenu::{NavMenuChoice, RecentFileChoice, nav_menu, recent_file_menu};
 pub use netdrive::{
-    disconnect_drive, free_drive_letters, map_drive, mapped_drives, mapped_target,
+    disconnect_drive, disconnect_drive_dialog, free_drive_letters, map_drive, mapped_drives, mapped_target,
 };
 pub use netpath::{UncLevel, network_servers, server_shares, unc_level, unc_server_root};
 pub use newitem::{NewItemKind, NewItemType, new_item_menu, new_item_types};
 pub use open::{
     add_network_device, network_printers, network_sharing_center, open_device_webpage, remote_desktop,
-    launch_command, open_computer_management, open_display_settings, open_ease_of_access,
+    launch_command, open_computer_management, open_display_settings, open_drive_properties,
+    open_ease_of_access,
     open_folder_options, open_network_place_wizard, open_personalization,
     open_programs_and_features, open_in_terminal, open_format_drive_dialog, open_in_vscode,
     open_system_properties, open_terminal, open_terminal_as_admin, open_storage_sense,
@@ -182,7 +186,7 @@ pub use media::MediaCapabilities;
 pub use pictures::{PictureCapabilities, PictureRotation};
 pub use preview_handler::ShellPreview;
 pub use details_metadata::{DetailsMetadata, DetailsMetadataChange, DetailsMetadataSaved};
-pub use props::EntryPropertyText;
+pub use props::{ColumnRead, EntryPropertyText};
 pub use qatmenu::{
     PopupMenuEntry, QatMenuChoice, RibbonMenuChoice, RibbonMenuTarget, popup_menu, qat_menu,
     ribbon_context_menu, right_drop_menu,
@@ -265,6 +269,13 @@ enum Job {
         items: Vec<EntryId>,
         owner: isize,
         extended: bool,
+        reply: Reply<Vec<cabin_core::menu::ShellEntry>>,
+    },
+    /// 网络设备的命令来自其父命名空间，不能用服务器路径重建。
+    NetworkMenuEntries {
+        item: EntryId,
+        owner: isize,
+        one_step: bool,
         reply: Reply<Vec<cabin_core::menu::ShellEntry>>,
     },
     /// 一步模式：在 Shell STA 上枚举文件夹背景菜单里的系统项（不弹出）。
@@ -501,6 +512,7 @@ enum Job {
     /// 详细信息列：整批读取标记 / 作者。
     EntryProperties {
         ids: Vec<(EntryId, bool)>,
+        mode: ColumnRead,
         reply: Reply<Vec<EntryPropertyText>>,
     },
     JumpListVisit(std::path::PathBuf),

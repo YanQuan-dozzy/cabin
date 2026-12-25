@@ -13,6 +13,8 @@ pub(in crate::explorer) enum NavBranch<'a> {
     /// 「库」节点下面的库目录（默认保存位置）。行键加前缀，避免和快速访问里
     /// 固定了同一个目录的那一行撞键。
     Libraries,
+    /// 网络发现的计算机可能同时固定在快速访问。
+    Network,
 }
 
 impl NavBranch<'_> {
@@ -25,6 +27,7 @@ impl NavBranch<'_> {
             Self::Desktop(root) => format!("desktop-nav:{root}|{path}"),
             Self::Wsl(root) => format!("linux-wsl:{root}|{path}"),
             Self::Libraries => format!("libraries:{path}"),
+            Self::Network => format!("network:{path}"),
         }
     }
 }

@@ -299,6 +299,7 @@ impl ExplorerView {
                 _ if tab.search().is_some() => Symbol::Find,
                 EntryId::Home => Symbol::Home,
                 EntryId::ThisPc | EntryId::Network => Symbol::Remote,
+                EntryId::RecycleBin => Symbol::Delete,
                 _ => Symbol::Folder,
             };
             let title = if let Some(search) = tab.search() {

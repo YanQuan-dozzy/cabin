@@ -317,15 +317,24 @@ impl CommandBarDensity {
         home_filter: bool,
         tokens: &cabin_ui_kit::Tokens,
     ) -> Self {
+        Self::with_context(width, home_filter, None, tokens)
+    }
+
+    pub(super) fn with_context(
+        width: f64,
+        home_filter: bool,
+        recycle: Option<RecycleActions>,
+        tokens: &Tokens,
+    ) -> Self {
         let available = (width - tokens.icon_gap * 2.0).max(0.0);
-        let right = command_bar_label_width("预览", false, tokens);
-        if available >= command_bar_left_width(Self::Full, home_filter, tokens) + right {
+        let left = |density| command_bar_left_width(density, home_filter, tokens)
+            + recycle.map_or(0.0, |actions| actions.extra_width(density, tokens));
+        let right = command_bar_label_width(if recycle.is_some() { "详细信息" } else { "预览" }, false, tokens);
+        if available >= left(Self::Full) + right {
             Self::Full
-        } else if available >= command_bar_left_width(Self::Icons, home_filter, tokens) + right {
+        } else if available >= left(Self::Icons) + right {
             Self::Icons
-        } else if available
-            >= command_bar_left_width(Self::Minimal, home_filter, tokens) + tokens.command_button_width
-        {
+        } else if available >= left(Self::Minimal) + tokens.command_button_width {
             Self::Minimal
         } else {
             Self::Overflow

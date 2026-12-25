@@ -2,7 +2,7 @@ use super::*;
 
 impl ExplorerView {
     pub(in crate::explorer) fn column_header(&self, context: &mut ViewContext<Self>, row: i32) -> View {
-        let tokens = self.theme.tokens;
+        let tokens = self.details_tokens();
         let columns = self.visible_columns();
         let sort = self.core.sort_spec();
         let sender = context.sender();
@@ -111,7 +111,7 @@ impl ExplorerView {
             });
             cells.push(resizable_header(
                 HeaderTitle {
-                    text: column_label(column),
+                    text: tr(details_column_label(column, &tokens)),
                     checkbox: header_check,
                 },
                 index as i32,

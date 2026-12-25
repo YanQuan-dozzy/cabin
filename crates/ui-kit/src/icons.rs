@@ -31,6 +31,8 @@ pub enum IconRef {
     Edit,
     Preview,
     Properties,
+    /// 扳手，用于回收站「属性」。
+    Repair,
     Help,
     Home,
     Folder,
@@ -140,6 +142,7 @@ pub fn glyph(icon: IconRef) -> Glyph {
         IconRef::Preview => Glyph::mdl2_only('\u{E8A1}'),
         // MDL2 `E713` = Setting，已核对；属性对话框用它比赌一个「文档+齿轮」的码位稳。
         IconRef::Properties => Glyph::mdl2_only('\u{E713}'),
+        IconRef::Repair => Glyph::mdl2_only('\u{E90F}'),
         // MDL2 `E897` = Help。
         IconRef::Help => Glyph::mdl2_only('\u{E897}'),
         IconRef::Home => Glyph::mdl2_only('\u{E80F}'),

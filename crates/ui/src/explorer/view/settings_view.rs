@@ -215,6 +215,12 @@ pub(in crate::explorer) fn settings_view(
             toggle_row("系统文件", None, Toggle::System, draft.show_system),
             toggle_row("紧凑视图", None, Toggle::Compact, draft.compact),
             toggle_row("日期只显示年月日", None, Toggle::DateOnly, draft.date_only),
+            toggle_row(
+                "大小列自动换算单位",
+                Some("达到 1 MB / 1 GB 后改用 MB / GB；关闭则全部用 KB"),
+                Toggle::AutoSizeUnits,
+                draft.auto_size_units,
+            ),
             note("只改本程序列表，与系统「文件夹选项」互不影响。"),
             settings_section("窗格", tokens),
             toggle_row("导航窗格", None, Toggle::NavPane, draft.nav_pane),

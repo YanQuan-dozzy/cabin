@@ -282,10 +282,11 @@ impl ExplorerView {
                 RECYCLE_KEY => self.core.folder_kind() == FolderKind::RecycleBin,
                 _ => address.is_some_and(|text| text.eq_ignore_ascii_case(namespace)),
             };
-            // 「库」是唯一可展开的命名空间行：子项是各库的默认保存位置，
-            // 首次展开时才问 Shell（`IShellLibrary`），不是文件系统目录枚举。
+            // 虚拟根的子项分别来自库快照和网络发现，不能按本地路径展开。
             let libraries = key == LIBRARIES_KEY;
-            let expanded = libraries && self.nav_libraries_expanded;
+            let network = key == NETWORK_KEY;
+            let expanded = (libraries && self.nav_libraries_expanded)
+                || (network && self.nav_expanded.contains(NETWORK_KEY));
             self.push_nav_item(
                 context,
                 &mut rows,
@@ -298,12 +299,21 @@ impl ExplorerView {
                     indent: section_indent,
                     selected,
                     pinned: false,
-                    chevron: libraries.then_some(expanded),
-                    expandable: libraries,
+                    chevron: (libraries || network).then_some(expanded),
+                    expandable: libraries || network,
                     namespace: Some(namespace.to_string()),
                 },
             );
             if !expanded {
+                continue;
+            }
+            if network {
+                // 服务器根通过 Shell 浏览共享，展开本身不逐台连接或读取共享目录。
+                if let Some(servers) = self.nav_children.get(NETWORK_KEY) {
+                    for (name, path) in servers {
+                        self.nav_tree_row(context, &mut rows, name, path, 1, NavBranch::Network, false);
+                    }
+                }
                 continue;
             }
             for (name, path) in library_child_rows(&self.library_places) {

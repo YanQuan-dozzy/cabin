@@ -136,6 +136,20 @@ pub(in crate::explorer) fn recent_file_row_win10(
         ))
 }
 
+/// 主页内容行占满可用宽度，Win10 的快速访问始终沿用固定宽度的卡片。
+pub(super) fn quick_access_layout(
+    available: f64,
+    mode: ViewMode,
+    tokens: &cabin_ui_kit::Tokens,
+) -> (usize, f64, bool) {
+    if tokens.family.is_win11() && mode == ViewMode::Content {
+        (1, available, true)
+    } else {
+        let (columns, width) = home_tile_layout(available, tokens);
+        (columns, width, false)
+    }
+}
+
 pub(in crate::explorer) fn home_tile_layout(available: f64, tokens: &cabin_ui_kit::Tokens) -> (usize, f64) {
     let width = tokens.home_tile_width.min(available);
     let limit = if tokens.family.is_win11() { 3 } else { usize::MAX };
@@ -245,7 +259,7 @@ pub(in crate::explorer) fn home_group_header(
         .content(
             StackPanel::new()
                 .orientation(Orientation::Horizontal)
-                .spacing(tokens.icon_gap)
+                .spacing(tokens.icon_gap * 3.0)
                 .vertical_alignment(VerticalAlignment::Center)
                 .children((
                     FontIcon::new()
@@ -256,7 +270,7 @@ pub(in crate::explorer) fn home_group_header(
                     TextBlock::new()
                         .text(tr(label))
                         .font_family(tokens.font_ui)
-                        .font_size(tokens.this_pc_group_font_size)
+                        .font_size(tokens.home_group_font_size())
                         .font_weight(FontWeight::SEMI_BOLD)
                         .foreground(color(tokens.palette.text_primary))
                         .vertical_alignment(VerticalAlignment::Center),

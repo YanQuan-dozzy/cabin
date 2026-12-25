@@ -90,26 +90,6 @@ impl ExplorerView {
                 MenuRow::separator(),
             ]);
         }
-        // 回收站的还原入口：主命令栏只放「还原选定」，全部还原放进「…」。
-        if self.core.folder_kind() == FolderKind::RecycleBin {
-            items.extend([
-                item(
-                    !self.core.selection.is_empty(),
-                    "restore_selected",
-                    "还原选定的项目",
-                    IconRef::Refresh,
-                ),
-                item(true, "restore_all", "还原所有项目", IconRef::Refresh),
-            ]);
-            // 宽档下「排序」不在主命令栏，从「…」补回；窄档下面会统一列出，别重复。
-            if matches!(
-                layout.density,
-                CommandBarDensity::Full | CommandBarDensity::Icons
-            ) {
-                items.push(item(true, "sort", "排序方式…", IconRef::Sort));
-            }
-            items.push(MenuRow::separator());
-        }
         if layout.density == CommandBarDensity::Overflow {
             items.extend([
                 item(enabled(CommandId::NewFolder), "new", "新建…", IconRef::New),
@@ -121,7 +101,7 @@ impl ExplorerView {
         }
         if matches!(layout.density, CommandBarDensity::Minimal | CommandBarDensity::Overflow) {
             items.extend([
-                item(true, "sort", "排序方式…", IconRef::Sort),
+                item(!layout.home_filter, "sort", "排序方式…", IconRef::Sort),
                 item(true, "view", "查看方式…", IconRef::View),
                 MenuRow::separator(),
                 item(self.rename_enabled(), "rename", "重命名", IconRef::Rename),
@@ -133,6 +113,10 @@ impl ExplorerView {
             if layout.home_filter {
                 items.push(MenuRow::submenu("筛选器", self.home_type_filter_rows()));
             }
+        }
+        if let Some(actions) = layout.recycle {
+            items.extend(actions.menu_rows(layout.density, enabled(CommandId::Properties), item));
+            return items;
         }
         // 窗格开关不进「…」：命令栏右端已有当前窗格，另一个窗格在「查看」菜单里
         // （`Alt+P` / `Alt+Shift+P` 同样直达），原生「…」也不重复这两项。

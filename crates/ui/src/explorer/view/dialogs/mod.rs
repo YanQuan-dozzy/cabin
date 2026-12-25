@@ -631,13 +631,20 @@ impl ExplorerView {
             );
         }
 
+        if let DialogKind::RestoreAll { items } = &dialog.kind {
+            let body = tr_args("确实要将回收站中的全部 {count} 个项目还原到原位置吗？",
+                &[("count", &items.len().to_string())]);
+            return Some(
+                panel(message(body))
+                    .title(tr("还原所有项目"))
+                    .primary_button_text(tr("是"))
+                    .close_button_text(tr("否"))
+                    .default_button(ContentDialogButton::Close),
+            );
+        }
+
         if let DialogKind::EmptyRecycleBin { count } = &dialog.kind {
-            let count = *count;
-            let body = if count == 0 {
-                tr("回收站是空的。").to_string()
-            } else {
-                tr_args("确实要永久删除这 {count} 个项目吗？", &[("count", &count.to_string())])
-            };
+            let body = tr_args("确实要永久删除这 {count} 个项目吗？", &[("count", &count.to_string())]);
             return Some(
                 panel(message(body))
                     .title(tr("删除多个项目"))
@@ -1060,6 +1067,7 @@ impl ExplorerView {
             | DialogKind::PermanentDelete { .. }
             | DialogKind::RecycleDelete { .. }
             | DialogKind::EmptyRecycleBin { .. }
+            | DialogKind::RestoreAll { .. }
             | DialogKind::Settings { .. }
             | DialogKind::Columns { .. }
             | DialogKind::Gallery { .. }

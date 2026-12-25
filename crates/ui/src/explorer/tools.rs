@@ -386,6 +386,11 @@ impl ExplorerView {
                 Some(tr("固定到「开始」菜单需要选中本地文件夹、程序或快捷方式").to_string());
             return;
         };
+        self.pin_to_start_paths(targets, pin);
+    }
+
+    /// 固定 / 取消固定指定的本地项（内容页选区与导航窗格行共用）。
+    pub(in crate::explorer) fn pin_to_start_paths(&mut self, targets: Vec<PathBuf>, pin: bool) {
         let mut ok = 0usize;
         let mut failure: Option<String> = None;
         for path in &targets {
@@ -887,6 +892,24 @@ impl ExplorerView {
         let Some(drive) = self
             .selected_this_pc_drive()
             .filter(|drive| drive.can_format())
+            .map(|drive| drive.path.clone())
+        else {
+            self.notice = Some(tr("请选择一个可格式化的驱动器").to_string());
+            return;
+        };
+        self.begin_format_drive_path(drive, context);
+    }
+
+    /// 格式化指定盘符根（此电脑页格子与导航窗格驱动器行共用）。
+    pub(in crate::explorer) fn begin_format_drive_path(
+        &mut self,
+        path: PathBuf,
+        context: &ComponentContext<Self>,
+    ) {
+        let Some(drive) = self
+            .drives
+            .iter()
+            .find(|drive| same_path(&drive.path, &path) && drive.can_format())
             .map(|drive| drive.path.clone())
         else {
             self.notice = Some(tr("请选择一个可格式化的驱动器").to_string());

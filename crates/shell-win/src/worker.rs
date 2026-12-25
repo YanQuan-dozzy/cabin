@@ -65,6 +65,9 @@ pub(crate) fn handle(job: Job, previews: &mut preview_handler::Sessions) {
         Job::ItemMenuEntries { items, owner, extended, reply } => {
             let _ = reply.send(context_menu::item_menu_entries(&items, owner, extended));
         }
+        Job::NetworkMenuEntries { item, owner, one_step, reply } => {
+            let _ = reply.send(context_menu::network_menu_entries(&item, owner, one_step));
+        }
         Job::BackgroundMenuEntries { folder, owner, reply } => {
             let _ = reply.send(context_menu::background_menu_entries(&folder, owner));
         }
@@ -251,8 +254,8 @@ pub(crate) fn handle(job: Job, previews: &mut preview_handler::Sessions) {
         Job::Properties { id, reply } => {
             let _ = reply.send(props::read(&id));
         }
-        Job::EntryProperties { ids, reply } => {
-            let _ = reply.send(Ok(props::entry_property_texts(&ids)));
+        Job::EntryProperties { ids, mode, reply } => {
+            let _ = reply.send(Ok(props::entry_property_texts(&ids, mode)));
         }
         Job::JumpListVisit(path) => {
             if let Err(error) = jump_list::visit(&path) {

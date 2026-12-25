@@ -116,7 +116,7 @@ pub(in crate::explorer) fn autofit_width(
     // 而列头之外的极长名字在更靠后的行里很少见；超出部分按同一列宽用省略号收尾。
     const AUTOFIT_SAMPLE: usize = 2000;
     cabin_core::columns::autofit_column_width(
-        tr(column_label(column)),
+        tr(details_column_label(column, tokens)),
         rows.iter().take(AUTOFIT_SAMPLE).map(|row| column_cell(row, column)),
         &measure,
         tokens.details_header_font_size,

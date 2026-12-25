@@ -401,6 +401,7 @@ impl ExplorerView {
                 .contains(&ColumnId::Attributes),
             show_path: self.path_column_width().is_some(),
             compact_sizes: self.listing_view_mode() == ViewMode::Details,
+            auto_size_units: self.core.settings.auto_size_units,
             folder_sizes: self.folder_sizes_epoch,
         }
     }
@@ -425,7 +426,7 @@ impl ExplorerView {
                         .and_then(|path| self.folder_sizes.get(path))
                     {
                         row.size = if key.compact_sizes {
-                            format::size_in_kilobytes(*bytes, false)
+                            format::size_column(*bytes, false, key.auto_size_units)
                         } else {
                             format::size(*bytes, false)
                         }

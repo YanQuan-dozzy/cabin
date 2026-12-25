@@ -41,6 +41,35 @@ impl ExplorerView {
         self.menu = Some(OpenMenu::new(anchor, rows));
     }
 
+    /// 命令栏下拉按各自按钮横向定位，面板上沿统一贴着命令栏底边。
+    fn command_dropdown_y(&self) -> f64 {
+        let tokens = self.theme.tokens;
+        self.visible_title_bar_height() + tokens.toolbar_height
+            + self.command_area_height() + tokens.menu_anchor_margin / 2.0
+    }
+
+    /// 回收站的短菜单在「…」右边缘下方展开，键盘操作时也不跟随鼠标跑到别处。
+    pub(in crate::explorer) fn open_command_more(&mut self) {
+        let rows = self.command_bar_menu_rows();
+        if !self.core.is_recycle_bin() || self.command_area_collapsed {
+            self.open_dropdown(rows);
+            return;
+        }
+        let x = self.command_bar_layout().more_right;
+        let mut menu = OpenMenu::new((x, self.command_dropdown_y()), rows);
+        menu.placement = MenuPlacement::RecycleMore;
+        self.menu = Some(menu);
+    }
+
+    /// 从键盘或窄窗口的「…」打开，也要对齐实际承载入口的按钮。
+    pub(in crate::explorer) fn open_home_view_menu(&mut self) {
+        let x = self.command_bar_layout().home_view_center(&self.theme.tokens);
+        let rows = Self::home_view_rows(self.core.view_mode(), &self.core.settings, self.preview.visible);
+        let mut menu = OpenMenu::new((x, self.command_dropdown_y()), rows);
+        menu.placement = MenuPlacement::HomeView;
+        self.menu = Some(menu);
+    }
+
     /// 命令栏下拉：贴着命令栏底边弹。
     ///
     /// 按钮是 `Button`，`on_click` 里拿不到指针坐标；用光标位置取横坐标，纵坐标按布局算
@@ -49,14 +78,9 @@ impl ExplorerView {
         if rows.is_empty() {
             return;
         }
-        let tokens = self.theme.tokens;
-        let x = cursor_client_dip(self.hwnd).map_or(tokens.icon_gap, |(x, _)| x);
-        let y = self.visible_title_bar_height()
-            + tokens.toolbar_height
-            + self.command_area_height()
-            + tokens.menu_anchor_margin / 2.0;
-        let mut menu = OpenMenu::new((x, y), rows);
-        menu.dropdown = true;
+        let x = cursor_client_dip(self.hwnd).map_or(self.theme.tokens.icon_gap, |(x, _)| x);
+        let mut menu = OpenMenu::new((x, self.command_dropdown_y()), rows);
+        menu.placement = MenuPlacement::Dropdown;
         self.menu = Some(menu);
     }
 
@@ -67,7 +91,7 @@ impl ExplorerView {
             return;
         }
         let mut menu = OpenMenu::new(anchor, rows);
-        menu.dropdown = true;
+        menu.placement = MenuPlacement::Dropdown;
         self.menu = Some(menu);
     }
 
@@ -196,10 +220,19 @@ impl ExplorerView {
         index: usize,
         context: &ComponentContext<Self>,
     ) {
+        self.send_to_items(index, self.core.selected_ids(), context);
+    }
+
+    /// 「发送到」指定项；内容页选区与导航窗格文件夹共用这条执行路径。
+    pub(in crate::explorer) fn send_to_items(
+        &mut self,
+        index: usize,
+        items: Vec<EntryId>,
+        context: &ComponentContext<Self>,
+    ) {
         let Some(target) = self.send_to.get(index).map(|entry| entry.path.clone()) else {
             return;
         };
-        let items = self.core.selected_ids();
         if items.is_empty() || items.iter().any(|id| id.as_path().is_none()) {
             self.notice = Some(tr("发送到需要选中有文件系统路径的项目").to_string());
             return;
@@ -255,6 +288,15 @@ impl ExplorerView {
         index: usize,
         context: &ComponentContext<Self>,
     ) {
+        self.send_to_drive_items(index, self.core.selected_ids(), context);
+    }
+
+    pub(in crate::explorer) fn send_to_drive_items(
+        &mut self,
+        index: usize,
+        items: Vec<EntryId>,
+        context: &ComponentContext<Self>,
+    ) {
         let Some(path) = self
             .drives
             .iter()
@@ -264,7 +306,6 @@ impl ExplorerView {
         else {
             return;
         };
-        let items = self.core.selected_ids();
         if items.is_empty() {
             self.notice = Some(tr("先选择要发送的项目").to_string());
             return;
@@ -277,6 +318,15 @@ impl ExplorerView {
         let Some(path) = self.single_folder_path() else {
             return;
         };
+        self.open_terminal_for(path, context);
+    }
+
+    /// 「在终端中打开」指定目录（导航窗格行 & 内容页选区共用）。
+    pub(in crate::explorer) fn open_terminal_for(
+        &mut self,
+        path: PathBuf,
+        context: &ComponentContext<Self>,
+    ) {
         context.spawn_background(move |_| Msg::OpDone {
             refresh: false,
             clear_clipboard: false,
@@ -291,6 +341,19 @@ impl ExplorerView {
 impl ExplorerView {
     /// 按 `new_item_types` 的下标建一项（Win32 菜单与自绘菜单共用这条路径）。
     pub(in crate::explorer) fn create_new_item(&mut self, index: usize, context: &ComponentContext<Self>) {
+        let Some(parent) = self.core.active_location().map(|id| (*id).clone()) else {
+            return;
+        };
+        self.create_new_item_in(parent, index, context);
+    }
+
+    /// 在指定目录里新建一项（导航窗格驱动器行的「新建」复用同一条落盘通路）。
+    pub(in crate::explorer) fn create_new_item_in(
+        &mut self,
+        parent: EntryId,
+        index: usize,
+        context: &ComponentContext<Self>,
+    ) {
         let Some(kind) = self.new_item_types.get(index).cloned() else {
             return;
         };
@@ -298,9 +361,6 @@ impl ExplorerView {
             self.new_shortcut();
             return;
         }
-        let Some(parent) = self.core.active_location().map(|id| (*id).clone()) else {
-            return;
-        };
         let Some(host) = self.shell.clone() else {
             self.notice = Some(tr("Shell 线程不可用，无法新建").to_string());
             return;
@@ -309,7 +369,15 @@ impl ExplorerView {
         // 重名时按「(2) (3)…」编号：与 Explorer 的「新建文本文档 (2).txt」一致。
         let base = kind.base_name();
         let (stem, ext) = naming::split_extension(&base);
-        let name = naming::unique_new_name(stem, ext, |candidate| self.core.has_name(candidate));
+        let same_folder = self.core.active_location().as_deref() == Some(&parent);
+        let parent_path = parent.as_path().map(Path::to_path_buf);
+        let name = naming::unique_new_name(stem, ext, |candidate| {
+            if same_folder {
+                self.core.has_name(candidate)
+            } else {
+                parent_path.as_ref().is_some_and(|dir| dir.join(candidate).exists())
+            }
+        });
         // 新建文件夹可撤销（原生 `Ctrl+Z` 同款）；新建文件重放的字节不一定原样，不记。
         let undo = if matches!(&kind.kind, NewItemKind::Folder) {
             parent.as_path().map(|dir| UndoAction::CreateFolder {

@@ -31,6 +31,27 @@ impl ExplorerView {
 
     /// 文件区各布局共享占位内容，切视图时沿用同一个加载或搜索状态。
     pub(super) fn listing_placeholder(&self, context: &mut ViewContext<Self>) -> Option<View> {
+        let content = self.placeholder_content(context)?;
+        if !self.core.is_network() {
+            return Some(content);
+        }
+        // 占位时没有列表或平铺容器接收右键。覆盖整个表体，列头和错误页按钮保留各自的操作。
+        let sender = context.sender();
+        Some(Border::new()
+            .background(color(self.theme.tokens.palette.list))
+            .on_pointer_pressed(Callback::new(move |info: PointerEventInfo| {
+                if info.is_right_button_pressed {
+                    let _ = sender.send(Msg::ListBackgroundPressed {
+                        window_x: info.window_x, window_y: info.window_y, x: info.x, y: info.y,
+                        right: true, left: false, modifiers: info.modifiers,
+                    });
+                }
+            }))
+            .content(content)
+            .into())
+    }
+
+    fn placeholder_content(&self, context: &mut ViewContext<Self>) -> Option<View> {
         let tokens = self.theme.tokens;
         let empty = self.core.is_empty();
         if self.loading && empty {

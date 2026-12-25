@@ -17,42 +17,64 @@ impl Tokens {
         px.clamp(16.0, 256.0) as u32
     }
 
-    /// 网络平铺的主机名只有一行，Win10 参考图的相邻图标间距为 254 × 56 DIP。
+    /// 文件区换列、滚动和框选使用含外边距的整格尺寸。
     pub fn listing_cell(&self, mode: ViewMode, network: bool) -> (f64, f64) {
-        if network && mode == ViewMode::Tiles {
-            (254.0, 56.0)
-        } else {
-            self.icon_cell(mode)
-        }
+        let cell = self.icon_cell_layout(mode, network);
+        (cell.width, cell.height)
     }
 
-    /// 图标视图的单元格尺寸（DIP）：宽、高。
-    ///
-    /// 图标视图是自绘等宽网格（`IconStripLayout`，每排格子一个 `ItemsRepeater` 虚拟项），
-    /// 这组尺寸同时决定列数与命中区；所有项共用同一组尺寸，换行才整齐。名称区按三行文字
-    /// 预留（视觉上最多显示两行）。
+    /// 普通图标视图的单元格尺寸（DIP）。
     pub fn icon_cell(&self, mode: ViewMode) -> (f64, f64) {
+        self.listing_cell(mode, false)
+    }
+
+    /// 图标下方的文件名最多占两行，紧凑视图也保留相同的行数。
+    pub const ICON_NAME_LINES: i32 = 2;
+
+    /// 传给 TextBlock 的行高，给中英文混排和下伸字母留出空间。
+    pub fn icon_name_line_height(&self) -> f64 {
+        (self.file_font_size * 1.5).ceil()
+    }
+
+    /// 固定行高必须包含 Border、图标位和文字之间的全部留白，否则第二行会被父容器裁掉。
+    pub fn icon_cell_layout(&self, mode: ViewMode, network: bool) -> IconCellLayout {
         let icon = mode.icon_size() as f64;
-        // 紧凑视图收掉一半内边距，并少留一行名称的空间（原生也压这两处）。
-        let text_block = self.file_font_size * if self.compact { 2.6 } else { 3.0 };
-        let pad = self.icon_gap * if self.compact { 1.0 } else { 2.0 };
-        // Win11 大图标格内外还有 4 处固定留白（上下半步 gutter + 内边距 + 图标与名称间距），
-        // 图标位也放大 1.5g；名称区必须真的容下两行，否则第二行会被格子下沿裁掉。
-        let large_name_block = self.file_font_size * 1.4 * 2.0;
-        match mode {
-            // 平铺：图标在左、文字在右，比纯图标视图更宽。
-            ViewMode::Tiles => {
-                let height = icon.max(text_block) + pad;
-                (icon * 4.0, height)
-            }
-            // 小图标已经比文字窄，再按图标宽度定格子会挤成一列。
-            ViewMode::SmallIcons => (icon.max(64.0) + pad * 2.0, icon + text_block + pad),
-            // 大图标给缩略图留均匀的间距，换行时仍保留两行名称的空间。
-            ViewMode::LargeIcons if self.family.is_win11() => (
-                icon + pad * 3.0,
-                icon + self.icon_gap * 5.5 + large_name_block,
-            ),
-            _ => (icon + pad * 2.0, icon + text_block + pad),
+        let padding = if self.compact { self.icon_gap / 2.0 } else { self.icon_gap };
+        if mode == ViewMode::Tiles {
+            // 平铺文字在图标右边，网络设备沿用独立的单行主机名尺寸。
+            let text_block = self.file_font_size * if self.compact { 2.6 } else { 3.0 };
+            return IconCellLayout {
+                mode,
+                network,
+                width: if network { 254.0 } else { icon * 4.0 },
+                height: if network { 56.0 } else { icon.max(text_block) + padding * 2.0 },
+                icon_side: icon,
+                gutter: if network { self.hairline_width * 2.0 } else { 0.0 },
+                padding: if network { self.hairline_width } else { self.icon_gap },
+            };
+        }
+
+        let large = self.family.is_win11() && mode == ViewMode::LargeIcons;
+        let icon_side = if large { icon + self.icon_gap * 1.5 } else { icon };
+        let gutter = if large { padding / 2.0 } else { 0.0 };
+        let inset = gutter + self.hairline_width + padding;
+        let width = match mode {
+            ViewMode::SmallIcons => icon.max(64.0) + padding * 4.0,
+            ViewMode::LargeIcons if large => icon + padding * 6.0,
+            _ => icon + padding * 4.0,
+        };
+        // XAML 还会叠加系统文本缩放。逐行向上取整，给非整数 DPI 下的布局舍入留余量。
+        let system_scale = crate::text_measure::system_text_scale().max(1.0);
+        let line = (self.icon_name_line_height() * system_scale).ceil();
+        let name = (line + self.hairline_width) * f64::from(Self::ICON_NAME_LINES);
+        IconCellLayout {
+            mode,
+            network,
+            width: width.max(icon_side + inset * 2.0),
+            height: inset * 2.0 + icon_side + self.icon_gap + name,
+            icon_side,
+            gutter,
+            padding,
         }
     }
 
@@ -88,6 +110,94 @@ impl Tokens {
             (width - self.dialog_horizontal_insets).clamp(0.0, self.dialog_body_width),
             (height - self.dialog_vertical_insets).clamp(0.0, self.dialog_body_max_height),
         )
+    }
+
+    /// Win11 回收站的六列保留固定默认宽度。窄窗口横向滚动，避免把名称挤到只剩图标。
+    pub fn recycle_bin_details(mut self) -> Self {
+        if self.family.is_win11() {
+            self.col_name_width = 284.0;
+            self.col_origin_width = 300.0;
+            self.col_deleted_width = 200.0;
+            self.details_column_padding = 8.0;
+            self.list_columns_fixed = true;
+            self.recycle_bin_columns = true;
+        }
+        self
+    }
+
+    /// 回收站的名称标题在图标上方，启用复选框后由复选框自身占位。
+    pub fn name_header_padding(&self, checkbox: bool) -> f64 {
+        if self.recycle_bin_columns && !checkbox { 22.0 } else { self.details_column_padding }
+    }
+
+    /// 详细信息行的图标前留白，第二项是图标与文件名的间距。
+    pub fn details_name_spacing(&self) -> (f64, f64) {
+        if self.recycle_bin_columns {
+            (self.row_inset + self.hairline_width, self.icon_gap)
+        } else if self.family.is_win11() {
+            (self.row_inset + self.hairline_width + self.icon_gap / 1.5, self.icon_gap)
+        } else {
+            (self.details_column_padding / 2.0, self.icon_gap * 2.0 / 3.0)
+        }
+    }
+
+    /// 回收站命令栏加大点击区，仍保留相邻图标的中心距。
+    pub fn recycle_bin_command_bar(mut self) -> Self {
+        self.command_button_width = 50.0;
+        self.command_button_spacing = 10.0;
+        self.command_button_height = 44.0;
+        self
+    }
+
+    /// 回收站「更多」的两行菜单使用较大图标和行距，跟随用户字号。
+    pub fn recycle_bin_menu(mut self) -> Self {
+        self.menu_icon_size = 20.0 * self.text_scale;
+        self.menu_font_size = 16.0 * self.text_scale;
+        self.menu_item_height = 40.0 * self.text_scale;
+        self.menu_wrapped_item_height = 56.0 * self.text_scale;
+        self
+    }
+
+    /// 主页快速访问标题在文件名上方单独占一行。
+    pub fn home_group_font_size(&self) -> f64 {
+        17.5 * self.text_scale
+    }
+
+    /// Win11 主页「查看」与「显示」沿用普通下拉的字号，标记和图标各占一列。
+    pub fn home_view_menu(mut self) -> Self {
+        // 按原生参考图排布，标记中心、图标中心、文字左缘分别距面板左缘 27、64、89 DIP。
+        self.menu_item_padding = 14.0;
+        self.menu_mark_slot = 37.0;
+        self.menu_icon_gap = 17.0;
+        self.command_icon_box = self.menu_icon_size;
+        // 两层都是五项、两条分隔线。保留面板总高，把行内留白移到组间。
+        self.menu_item_height += self.menu_padding;
+        self.menu_wrapped_item_height += self.menu_padding;
+        self.menu_separator_height = 12.0;
+        self
+    }
+
+    /// 原生「此电脑」大号参考尺寸。保留这组测量基准，应用内右键统一使用文件夹的菜单参数。
+    pub fn this_pc_menu(mut self, drive: bool) -> Self {
+        self.menu_min_width = if drive { 332.0 } else { 322.0 } * self.text_scale;
+        self.menu_icon_size = self.command_icon_box;
+        self.menu_item_padding = 15.0;
+        self.menu_icon_gap = 14.0;
+        self.menu_padding = 4.0;
+        self.menu_separator_height = 11.0;
+        self.menu_font_size = 17.5 * self.text_scale;
+        self.font_size_secondary = 14.0 * self.text_scale;
+        self.menu_item_height = 40.0 * self.text_scale;
+        self.menu_wrapped_item_height = 60.0 * self.text_scale;
+        self.menu_corner_radius = 10.0;
+        self.menu_item_corner_radius = 5.0;
+        self.menu_submenu_overlap = 4.0;
+        self
+    }
+
+    /// 盘符工具栏靠左排列，隐藏某个按钮后另一枚保留原来的宽度。
+    pub fn drive_menu_button_width(&self) -> f64 {
+        80.0 * self.text_scale
     }
 
     /// 名称列未手动设置时的宽度。`remaining` 已扣除其它可见列与滚动条。

@@ -121,6 +121,11 @@ pub enum MenuCommand {
     ToggleDetailsPane,
     /// 「显示更多选项」：交回 Win32 的 `IContextMenu`，第三方扩展项都在那里。
     MoreItemOptions,
+    /// 网络计算机的打开、固定和远程桌面都以设备公布的服务器为目标。
+    Network(cabin_shell_win::NetworkAction),
+    /// 导航树根的命令不能使用文件区选区。
+    NetworkNavigation(cabin_shell_win::NetworkNavAction),
+    NetworkNavigationMore,
     CustomizeMenu,
     /// 一步模式：执行枚举出来的系统菜单项，id 由 `QueryContextMenu` 分配。
     ShellEntry(u32),
@@ -148,12 +153,26 @@ pub enum MenuCommand {
         steps: usize,
     },
     // —— Win11 自绘弹层：原先走 Win32 菜单的右键 / 下拉入口 ——
-    /// 导航窗格行的固定 / 取消固定。
-    NavTogglePin(PathBuf),
+    /// 导航窗格行的「从快速访问中移除」。
     NavRemove(PathBuf),
-    NavOpenNewTab(PathBuf),
-    NavOpenNewWindow(PathBuf),
-    NavProperties(PathBuf),
+    /// 导航窗格里展开 / 折叠一个可展开节点。
+    NavToggleExpand(PathBuf),
+    /// 导航窗格里格式化驱动器（属性表由 Shell 模态弹出）。
+    NavFormatDrive(PathBuf),
+    /// 「此电脑」行的展开 / 折叠。
+    ThisPcToggleExpand,
+    /// 「此电脑」在新标签页 / 新窗口中打开。
+    ThisPcOpenNewTab,
+    /// 「此电脑」行的「显示更多选项」：沿用经典 Win32 导航菜单。
+    ThisPcRowMoreOptions,
+    /// 导航窗格单文件夹行的右键命令：把内容页的菜单项绑定到该文件夹。
+    ///
+    /// 内容页菜单的 `MenuCommand` 大多按当前选区执行；导航行指向的文件夹
+    /// 通常不在当前列表里，也不一定被选中，所以用这层包装把目标一路带到执行处。
+    FolderTarget {
+        item: cabin_core::EntryId,
+        action: Box<MenuCommand>,
+    },
     HomeFileOpen(PathBuf),
     HomeFileShowInFolder(PathBuf),
     HomeFileRemove(PathBuf),
@@ -170,6 +189,8 @@ pub enum MenuCommand {
     ThisPcTogglePin(cabin_core::EntryId),
     ThisPcProperties(cabin_core::EntryId),
     ThisPcMoreOptions(cabin_core::EntryId),
+    ThisPcBackgroundMoreOptions,
+    ThisPcOrder(cabin_core::this_pc::ThisPcOrder),
     ThisPcRefresh,
     ThisPcSystemProperties,
     ThisPcDisplaySettings,
@@ -420,12 +441,22 @@ fn chevron_width(tokens: &Tokens) -> f64 {
 /// 让 `STAR` 文字列落到触发省略号的临界值以下。
 const ROW_WIDTH_SLACK: f64 = 4.0;
 
-/// 普通行在文字之外的固定占位：图标列 + 四列网格的三段列间距。
-///
-/// 视图里的 `Grid` 是「图标 / 文字 / 快捷键 / 箭头」四列且 `column_spacing = menu_icon_gap`，
-/// 空列也会占一段间距；尺寸算式必须把这 3 段全算上，否则长标签会被截断。
+/// 行首的占宽和网格列间距。只有标记与图标并排时，标记才单独占宽。
+pub(crate) fn row_columns(tokens: &Tokens) -> (f64, f64) {
+    if tokens.menu_mark_slot > 0.0 {
+        // 主页没有快捷键，文字右侧的两段网格间距合计留一份图文间距。
+        // 左侧只有一段，另一半由图标列末尾补足。
+        let spacing = tokens.menu_icon_gap / 2.0;
+        (tokens.menu_mark_slot + tokens.menu_icon_size + spacing, spacing)
+    } else {
+        (tokens.menu_icon_size, tokens.menu_icon_gap)
+    }
+}
+
 fn row_fixed_width(tokens: &Tokens) -> f64 {
-    tokens.menu_icon_size + tokens.menu_icon_gap * 3.0
+    // 四列网格的空列也占间距，测量和绘制必须使用同一份列宽。
+    let (leading, spacing) = row_columns(tokens);
+    leading + spacing * 3.0
 }
 
 /// 一行文字的完整内容宽（含折行余量，不含左右内边距 / 面板边距）。
@@ -470,13 +501,14 @@ pub fn filter_hidden_items(rows: Vec<MenuRow>, hidden: &std::collections::BTreeS
     out
 }
 
-/// 面板外宽换算成行内 `Grid` 的可用宽度（扣掉边框、面板内边距与行左右内边距）。
+/// 测量面板和分配行宽时共用边框与内边距。
+fn panel_insets(tokens: &Tokens) -> f64 {
+    (tokens.hairline_width + tokens.menu_padding + tokens.menu_item_padding) * 2.0
+}
+
+/// 面板外宽换算成行内 `Grid` 的可用宽度。
 pub fn grid_width(panel_width: f64, tokens: &Tokens) -> f64 {
-    (panel_width
-        - tokens.hairline_width * 2.0
-        - tokens.menu_padding * 2.0
-        - tokens.menu_item_padding * 2.0)
-        .max(0.0)
+    (panel_width - panel_insets(tokens)).max(0.0)
 }
 
 /// 这一项的标签一行放不下、需要折成两行显示。
@@ -535,11 +567,7 @@ pub fn panel_size_within(rows: &[MenuRow], tokens: &Tokens, max_width: f64) -> (
     widest = widest.max(toolbar_item * toolbar_count as f64 + ROW_WIDTH_SLACK);
     let upper = max_width.min(tokens.menu_max_width).max(0.0);
     let lower = tokens.menu_min_width.min(upper);
-    let width = (widest
-        + tokens.menu_item_padding * 2.0
-        + tokens.menu_padding * 2.0
-        + tokens.hairline_width * 2.0)
-        .clamp(lower, upper);
+    let width = (widest + panel_insets(tokens)).clamp(lower, upper);
     let grid = grid_width(width, tokens);
     let height = item_top(rows, rows.len(), grid, tokens) + tokens.menu_padding;
     (width, height)

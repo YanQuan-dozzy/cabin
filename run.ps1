@@ -33,16 +33,37 @@ if ($running.Count -gt 0) {
     $running | Wait-Process -ErrorAction SilentlyContinue
 }
 
-Write-Host "[cabin] cargo build -p cabin$(if ($Release) { ' --release' })" -ForegroundColor Cyan
+function Invoke-CabinBuild {
+    param([string[]]$CargoArgs)
+
+    # 同 tools/check.ps1，Windows PowerShell 5.1 会把重定向后的进度行也当成错误。
+    $ErrorActionPreference = 'Continue'
+    for ($retry = 0; ; $retry++) {
+        $exeUnavailable = $false
+        & cargo @CargoArgs 2>&1 | ForEach-Object {
+            $line = $_.ToString()
+            # 链接器写的是 Cargo 中间目录里的 exe。只匹配报错行，避免命令行中的 /OUT 误中。
+            if ($line -match '\bLNK1104\b.*[\\/]cabin\.exe(?![\w.])') {
+                $exeUnavailable = $true
+            }
+            $line
+        } | Out-Host
+        if ($LASTEXITCODE -eq 0) { return }
+        if (-not $exeUnavailable) { throw "构建失败（cargo exit $LASTEXITCODE）" }
+        if ($retry -ge 2) {
+            throw "链接器仍无法写入 cabin.exe（cargo exit $LASTEXITCODE）。请检查上方报错路径的文件占用和写入权限。"
+        }
+        $delay = $retry + 1
+        Write-Host "[cabin] 链接器无法写入 cabin.exe，$delay 秒后重试（$delay/2）" -ForegroundColor DarkYellow
+        Start-Sleep -Seconds $delay
+    }
+}
+
+$buildArgs = @('build', '-p', 'cabin')
+if ($Release) { $buildArgs += '--release' }
+Write-Host "[cabin] cargo $($buildArgs -join ' ')" -ForegroundColor Cyan
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
-if ($Release) {
-    cargo build -p cabin --release
-} else {
-    cargo build -p cabin
-}
-if ($LASTEXITCODE -ne 0) {
-    throw "构建失败（cargo exit $LASTEXITCODE）"
-}
+Invoke-CabinBuild -CargoArgs $buildArgs
 $sw.Stop()
 
 $exe = Join-Path $root "target/$config/cabin.exe"

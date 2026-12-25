@@ -288,6 +288,7 @@ pub enum Msg {
     /// `revision` 不匹配说明已经换目录，整批丢弃。
     EntryProperties {
         revision: u64,
+        mode: cabin_shell_win::ColumnRead,
         requested: Vec<EntryId>,
         values: Vec<cabin_shell_win::EntryPropertyText>,
     },
@@ -359,6 +360,8 @@ pub enum Msg {
     BackgroundMenuDone {
         tab: TabId,
         folder: EntryId,
+        /// 在网络根发起搜索后，标签位置仍可能是 Network，但可用命令已经换了一套。
+        network_root: bool,
         outcome: PortResult<BackgroundMenuChoice>,
     },
     /// Win11 自绘弹层：主面板悬停（`None` 表示移出，收起子菜单）。
@@ -384,6 +387,17 @@ pub enum Msg {
         tab: TabId,
         folder: EntryId,
         items: Vec<EntryId>,
+        outcome: PortResult<ContextMenuOutcome>,
+    },
+    /// 设备菜单关闭后，核对原始 PIDL 选区再执行宿主命令。
+    NetworkMenuDone {
+        tab: TabId,
+        items: Vec<EntryId>,
+        outcome: PortResult<Option<cabin_shell_win::NetworkAction>>,
+    },
+    /// 导航窗格行（文件夹 / 驱动器）的经典菜单或一步系统项结束。
+    NavItemMenuDone {
+        item: EntryId,
         outcome: PortResult<ContextMenuOutcome>,
     },
     /// 外部文件拖入。`target` 为 `None` 表示当前目录；`Some` 表示导航窗格里的目录。
@@ -719,19 +733,15 @@ pub enum Msg {
     },
     /// 显示 / 隐藏预览窗格。
     PreviewToggle,
-    /// 文本 / Markdown 预览读取完成。
+    /// 文本 / Markdown 和 Office 摘录共用段落模型。只有源文本有可显示的编码。
     PreviewText {
         generation: u64,
-        doc: Option<PreviewDoc>,
-        truncated: bool,
-        encoding: String,
-        error: Option<String>,
+        result: PortResult<(PreviewDoc, Option<&'static str>)>,
     },
     /// 图片预览位图已编码成 PNG。
     PreviewImage {
         generation: u64,
-        png: Option<Arc<[u8]>>,
-        error: Option<String>,
+        result: PortResult<Option<Arc<[u8]>>>,
     },
     /// 当前媒体文件已转换成 Windows 播放器使用的本地 URI。
     PreviewMedia { generation: u64, audio_only: bool, uri: PortResult<String> },
@@ -846,6 +856,8 @@ pub enum Msg {
     LibraryPlacesLoaded(Result<Vec<LibraryPlace>, String>),
     /// 折叠 / 展开导航窗格的「库」节点（子项首次展开时才问 Shell）。
     NavToggleLibraries,
+    /// 在导航树就地展开或折叠网络计算机，不改变当前标签。
+    NavToggleNetwork,
     /// 导航窗格图标加载完成。键是规范化路径或 `::thispc`。
     NavIcons(HashMap<String, Arc<[u8]>>),
     /// 拖动经过导航项：目标行改成可放下高亮（只有真实目录节点会发）。
@@ -879,7 +891,7 @@ pub enum Msg {
     OpenLocationInBackgroundTab { location: EntryId, title: String },
     /// 把拖到「快速访问」标题上的文件夹固定。
     PinDropped(DroppedData),
-    /// 导航行右键。`None` 表示「此电脑」这类虚拟节点（没有可弹的菜单）。
+    /// 文件夹导航行右键。`None` 表示没有专用菜单的虚拟节点。
     NavContext(Option<PathBuf>),
     /// 导航行的 `Alt+Enter`：查看该路径的系统属性表。
     NavProperties(PathBuf),
@@ -889,7 +901,11 @@ pub enum Msg {
     FileFavoriteContext(PathBuf),
     /// 导航窗格「此电脑」行右键：刷新 / 系统属性 / 计算机管理 / 添加网络位置。
     NavThisPcContext,
-    /// 导航菜单里的被动动作（目前是系统属性表）完成；`Some` 是错误文案。
+    /// 「网络」节点右键和键盘入口，不依赖内容区选区。
+    NavNetworkContext { extended: bool },
+    /// 经典导航菜单或内联扩展完成，取消时返回空。
+    NavNetworkMenuDone(PortResult<Option<cabin_shell_win::NetworkNavAction>>),
+    /// 导航菜单或盘符属性命令返回。只报告错误，不影响文件操作的待选项与提示。
     NavMenuActionDone(Option<String>),
     /// 向 Shell 请求取消固定后的结果；成功后要重新枚举快速访问。
     QuickAccessUnpinned(Result<(), String>),
@@ -1268,8 +1284,10 @@ pub enum Msg {
     },
     /// 「新建项目」下拉：列出 `ShellNew` 注册的类型，选完就建一个空文件。
     NewItemMenu,
-    /// 回收站：把选中的项（`all = true` 时是当前页全部）还原回原位置。
+    /// 回收站：把选中的项（`all = true` 时是完整快照）还原回原位置。
     RestoreFromRecycle { all: bool },
+    /// 显示 Shell 实际处理的数量，未记录原位置的项目不计入成功数。
+    RecycleRestored(Result<usize, PortError>),
     /// 清空回收站（先弹确认框）。
     EmptyRecycleBin,
     /// 把当前选中的图片设为桌面背景。

@@ -50,6 +50,9 @@ pub fn item_menu_entries(
 /// 枚举文件夹背景菜单里的系统项（不弹出）。
 pub fn background_menu_entries(folder: &EntryId, owner: isize) -> PortResult<Vec<ShellEntry>> {
     let owner = HWND(owner as *mut core::ffi::c_void);
+    if *folder == EntryId::Network {
+        return network_background::entries(owner);
+    }
     let (menu, _folder) = background_shell_menu(folder, owner)?;
     collect_entries(&menu, 0, false, SHELL_FIRST)
 }

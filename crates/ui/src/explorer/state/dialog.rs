@@ -34,6 +34,8 @@ pub(in crate::explorer) enum DialogKind {
     },
     /// 清空回收站确认。**不可撤销**，所以默认按钮落在「取消」。
     EmptyRecycleBin { count: usize },
+    /// 还原所有项目的确认只对弹框时列出的项目有效。
+    RestoreAll { items: Vec<EntryId> },
     /// 断开网络驱动器时"有打开的文件"（系统错误 1201）。
     ///
     /// 原生这里会问一句再强制断开。我们照做，但默认按钮落在「取消」：强制断开会让

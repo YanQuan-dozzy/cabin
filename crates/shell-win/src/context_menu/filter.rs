@@ -79,7 +79,7 @@ fn filter_level(
 }
 
 /// 去掉开头 / 结尾以及连续重复的分隔线。
-fn cleanup_separators(handle: HMENU) {
+pub(super) fn cleanup_separators(handle: HMENU) {
     loop {
         // SAFETY: handle 有效；只读项数。
         let count = unsafe { GetMenuItemCount(Some(handle)) }.max(0);

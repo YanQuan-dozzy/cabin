@@ -3,7 +3,8 @@
 //! 目录枚举不读属性：每个文件一次属性存储调用，大目录会被拖垮。列可见时按 16 项
 //! 一块把当前目录的条目交给 Shell STA，读回一块就回填并重排；块与块之间 Shell 还能处理
 //! 图标 / 缩略图请求，不会把界面拖住。离开目录后旧批次的回执按 revision 丢弃。
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
+use cabin_shell_win::ColumnRead;
 
 use super::*;
 
@@ -65,14 +66,54 @@ pub(in crate::explorer) fn scan_needed(
         || group.is_some_and(cabin_core::sort::SortKey::needs_properties)
 }
 
+/// 六列布局只读回收站自己的五个属性，另加文档或媒体列时才扩大读取范围。
+fn recycle_column_read(
+    view: ViewMode,
+    columns: &ColumnSet,
+    sort: SortKey,
+    group: Option<SortKey>,
+) -> ColumnRead {
+    let mut extra = columns.clone();
+    extra.set_visible(ColumnId::OriginalLocation, false);
+    extra.set_visible(ColumnId::DateDeleted, false);
+    let extra_key = |key| match key {
+        SortKey::OriginalLocation | SortKey::DateDeleted => SortKey::Name,
+        _ => key,
+    };
+    if scan_needed(view, &extra, extra_key(sort), group.map(extra_key)) {
+        ColumnRead::RecycleBinExtended
+    } else {
+        ColumnRead::RecycleBin
+    }
+}
+
+#[test]
+fn recycle_bin_requests_extra_properties_only_for_extra_columns_or_sort_keys() {
+    let mut columns = ColumnSet::recycle_bin_win11();
+    assert_eq!(
+        recycle_column_read(ViewMode::Details, &columns, SortKey::DateDeleted, Some(SortKey::OriginalLocation)),
+        ColumnRead::RecycleBin,
+    );
+    assert_eq!(
+        recycle_column_read(ViewMode::Tiles, &columns, SortKey::Tags, None),
+        ColumnRead::RecycleBinExtended,
+    );
+    columns.set_visible(ColumnId::Authors, true);
+    assert_eq!(
+        recycle_column_read(ViewMode::Details, &columns, SortKey::Name, None),
+        ColumnRead::RecycleBinExtended,
+    );
+}
+
 /// 当前目录的属性读取进度。换目录 / 刷新时整体重置。
 #[derive(Default)]
 pub(super) struct PropertyScan {
     revision: u64,
+    mode: ColumnRead,
     /// 已经请求过的条目（含读取失败的），不再重复读。
     attempted: HashSet<EntryId>,
     /// 还没排进后台任务的条目。
-    queue: Vec<(EntryId, bool)>,
+    queue: VecDeque<(EntryId, bool)>,
     queued: HashSet<EntryId>,
     /// 已读回但还没回填的属性。见 [`PROPERTY_FLUSH`]。
     pending: Vec<cabin_core::app::EntryPropertyPatch>,
@@ -171,16 +212,34 @@ impl ExplorerView {
     ///
     /// 目录加载、监听补丁与列可见性 / 排序键变化后都调一次；重复调用只补新条目。
     pub(in crate::explorer) fn schedule_property_scan(&mut self, context: &ComponentContext<Self>) {
-        if !self.property_scan_needed() {
+        let mode = if self.core.is_recycle_bin() {
+            // 扩展读取已经覆盖默认列，同一目录收起列时不用再发一轮请求。
+            if self.property_scan.revision == self.revision
+                && self.property_scan.mode == ColumnRead::RecycleBinExtended
+            {
+                ColumnRead::RecycleBinExtended
+            } else {
+                recycle_column_read(
+                    self.listing_view_mode(), &self.core.settings.column_set,
+                    self.core.sort_spec().key, self.core.group_by(),
+                )
+            }
+        } else if self.property_scan_needed() {
+            ColumnRead::General
+        } else {
             return;
-        }
-        if self.property_scan.revision != self.revision {
+        };
+        if self.property_scan.revision != self.revision || self.property_scan.mode != mode {
             self.property_scan = PropertyScan {
                 revision: self.revision,
+                mode,
                 ..PropertyScan::default()
             };
         }
-        for entry in self.core.all_entries() {
+        // Shell 枚举顺序与名称排序不同，先排列表开头的项目，再补齐所有被筛掉的项。
+        let priority = if mode == ColumnRead::General { 0 } else { PROPERTY_CHUNK * 2 };
+        let first = self.core.visible_entries().iter().take(priority);
+        for entry in first.chain(self.core.all_entries()) {
             if self.property_scan.attempted.contains(&entry.id)
                 || self.property_scan.queued.contains(&entry.id)
             {
@@ -190,7 +249,7 @@ impl ExplorerView {
             // 漏判就会为搜索结果里的占位文件读属性，触发一次水合下载。
             let fast_only = entry.cloud.is_some_and(|state| !state.ready())
                 || entry.attrs.is_cloud_placeholder();
-            self.property_scan.queue.push((entry.id.clone(), fast_only));
+            self.property_scan.queue.push_back((entry.id.clone(), fast_only));
             self.property_scan.queued.insert(entry.id.clone());
         }
         self.continue_property_scan(context);
@@ -210,11 +269,13 @@ impl ExplorerView {
             id.clone()
         }).collect();
         let revision = self.property_scan.revision;
+        let mode = self.property_scan.mode;
         self.property_scan.in_flight = true;
         context.spawn_background(move |_| {
-            let values = host.entry_property_batch(chunk).unwrap_or_default();
+            let values = host.read_column_batch(chunk, mode).unwrap_or_default();
             Msg::EntryProperties {
                 revision,
+                mode,
                 requested,
                 values,
             }
@@ -225,14 +286,17 @@ impl ExplorerView {
     pub(in crate::explorer) fn update_entry_properties(
         &mut self,
         revision: u64,
+        mode: ColumnRead,
         requested: Vec<EntryId>,
         values: Vec<cabin_shell_win::EntryPropertyText>,
         context: &ComponentContext<Self>,
     ) {
         // 已经换了目录 / 刷新过：这一批属于旧列表，不能按身份误配到新目录的同名项。
-        if revision != self.revision || revision != self.property_scan.revision {
+        if revision != self.revision || revision != self.property_scan.revision || mode != self.property_scan.mode {
             return;
         }
+        let first_recycle_batch = mode != ColumnRead::General
+            && self.property_scan.attempted.len() < PROPERTY_CHUNK * 2;
         self.property_scan.in_flight = false;
         for id in requested {
             self.property_scan.attempted.insert(id);
@@ -255,13 +319,15 @@ impl ExplorerView {
                 original_location: (!row.original_location.is_empty())
                     .then(|| Arc::<str>::from(row.original_location)),
                 date_deleted: row.date_deleted,
+                recycle: row.recycle,
                 extras: row.extras,
                 sharing: row.sharing,
             })
             .collect();
         self.property_scan.pending.extend(patch);
         // 队列排空 = 这一轮读完了，剩下多少都要贴上去，不能等下一块。
-        if self.property_scan.pending.len() >= PROPERTY_FLUSH || self.property_scan.queue.is_empty() {
+        // 大回收站先交付首批可见行，再按常规阈值合并，避免每 16 项重排一次全表。
+        if first_recycle_batch || self.property_scan.pending.len() >= PROPERTY_FLUSH || self.property_scan.queue.is_empty() {
             self.flush_entry_properties();
         }
         self.continue_property_scan(context);

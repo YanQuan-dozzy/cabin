@@ -32,8 +32,47 @@ pub enum PreviewKind {
     Audio,
     Video,
     Pdf,
-    /// 目录、二进制、以及没有内置渲染器的类型。
+    /// 无直接预览。普通文件先交给系统处理程序，失败后再看 [`DocumentFallback`]。
     Unsupported,
+}
+
+/// 系统预览不可用时，仍可从本地 Office 文档中读取的正文类型。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OfficeKind {
+    Workbook,
+    Document,
+    /// Word 97–2003 的二进制复合文档。
+    LegacyWord,
+    Presentation,
+}
+
+/// 已安装的预览处理程序优先，避免把可交互的原生预览降级成文字或缩略图。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DocumentFallback {
+    Pdf,
+    Office(OfficeKind),
+    Thumbnail,
+    None,
+}
+
+impl DocumentFallback {
+    /// 仅对单选文件调用。旧版二进制 Office 格式不能当作 XML 包读取。
+    pub fn for_name(name: &str) -> Self {
+        match extension_of(name).as_deref() {
+            Some("pdf") => Self::Pdf,
+            Some("xlsx" | "xlsm" | "xltx" | "xltm") => Self::Office(OfficeKind::Workbook),
+            Some("docx" | "docm" | "dotx" | "dotm") => Self::Office(OfficeKind::Document),
+            Some("doc" | "dot") => Self::Office(OfficeKind::LegacyWord),
+            Some("pptx" | "pptm" | "potx" | "potm" | "ppsx" | "ppsm") => {
+                Self::Office(OfficeKind::Presentation)
+            }
+            Some("jxr" | "wdp" | "hdp" | "svg" | "psd" | "cr3" | "raf" | "orf" | "rw2" | "pef") => {
+                Self::Thumbnail
+            }
+            _ if crate::folder_kind::is_picture_name(name) => Self::Thumbnail,
+            _ => Self::None,
+        }
+    }
 }
 
 const IMAGE_EXTENSIONS: &[&str] = &[
@@ -74,10 +113,15 @@ impl MediaKind {
 }
 
 const TEXT_EXTENSIONS: &[&str] = &[
-    "bat", "c", "cfg", "cmd", "conf", "cpp", "cs", "css", "csv", "env", "go", "gradle", "h", "hpp",
-    "htm", "html", "ini", "java", "js", "json", "jsonc", "jsx", "kt", "kts", "less", "lock", "log",
-    "mjs", "php", "properties", "ps1", "py", "rb", "rs", "rst", "scss", "sh", "sql", "svelte", "toml",
-    "ts", "tsv", "tsx", "txt", "vue", "xaml", "xml", "yaml", "yml", "zsh",
+    "ahk", "asm", "bash", "bat", "c", "cc", "cfg", "cjs", "cmake", "cmd", "conf", "config",
+    "cpp", "cs", "csproj", "css", "csv", "cxx", "dart", "diff", "editorconfig", "env", "fish",
+    "fs", "fsproj", "go", "gradle", "graphql", "h", "hh", "hpp", "htm", "html", "hxx", "ics",
+    "inf", "ini", "java", "js", "json", "json5", "jsonc", "jsonl", "jsx", "kt", "kts", "less",
+    "lock", "log", "lua", "mjs", "ndjson", "nfo", "patch", "php", "pl", "properties", "proto",
+    "ps1", "psd1", "psm1", "py", "pyi", "pyw", "r", "rb", "reg", "rs", "rst", "sass", "scala",
+    "scss", "sh", "sln", "sql", "srt", "svelte", "swift", "tex", "toml", "ts", "tsv", "tsx",
+    "txt", "vb", "vbs", "vcxproj", "vtt", "vue", "xaml", "xml", "xsd", "xsl", "xslt", "yaml",
+    "yml", "zig", "zsh",
 ];
 
 /// 扩展名 → 预览类型。
@@ -440,6 +484,37 @@ mod tests {
         assert_eq!(kind_for("扫描件.PDF", false), PreviewKind::Pdf);
         assert_eq!(kind_for("notes.docx", false), PreviewKind::Unsupported);
         assert_eq!(kind_for("archive.pdf", true), PreviewKind::Unsupported);
+    }
+
+    #[test]
+    fn system_documents_keep_their_handler_and_have_format_specific_fallbacks() {
+        use DocumentFallback::*;
+        for (name, fallback) in [
+            ("仪表功能.修改版.XLSX", Office(OfficeKind::Workbook)),
+            ("book.xlsm", Office(OfficeKind::Workbook)),
+            ("notes.docx", Office(OfficeKind::Document)),
+            ("说明.修订版.DOC", Office(OfficeKind::LegacyWord)),
+            ("模板.dot", Office(OfficeKind::LegacyWord)),
+            ("说明.doc.bak", None),
+            ("show.PPSX", Office(OfficeKind::Presentation)),
+            ("photo.heic", Thumbnail),
+            ("raw.NEF", Thumbnail),
+            ("diagram.svg", Thumbnail),
+            ("old.xls", None),
+            ("data.xlsx.exe", None),
+        ] {
+            assert_eq!(kind_for(name, false), PreviewKind::Unsupported);
+            assert_eq!(DocumentFallback::for_name(name), fallback);
+        }
+        assert_eq!(DocumentFallback::for_name("文档.PDF"), Pdf);
+    }
+
+    #[test]
+    fn previews_more_script_config_and_subtitle_files_as_text() {
+        for name in ["setup.REG", "example.psm1", "字幕.srt", "app.csproj", "data.jsonl", "a.lua"] {
+            assert_eq!(kind_for(name, false), PreviewKind::Text);
+            assert_eq!(kind_for(name, true), PreviewKind::Unsupported);
+        }
     }
 
     #[test]

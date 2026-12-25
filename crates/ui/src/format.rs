@@ -76,6 +76,22 @@ pub fn size_in_kilobytes(bytes: u64, is_dir: bool) -> String {
     format!("{} KB", bytes.div_ceil(1024))
 }
 
+/// 详细信息列的大小：默认按量级自动换算成 MB / GB；关掉开关后全部用整数 KB。
+///
+/// 不足 1 MB 仍用整数 KB 向上取整（与原生的小文件列宽一致），到 1 MB 起交给
+/// [`size`]：`1.00 MB` / `1.50 GB`，与详细信息窗格、状态栏同一口径。
+/// 开关只影响详细信息列，其它视图本来就是自适应单位。
+pub fn size_column(bytes: u64, is_dir: bool, auto_units: bool) -> String {
+    if is_dir {
+        return String::new();
+    }
+    const MIB: u64 = 1024 * 1024;
+    if auto_units && bytes >= MIB {
+        return size(bytes, false);
+    }
+    size_in_kilobytes(bytes, false)
+}
+
 /// 驱动器容量：`110 GB 可用，共 231 GB`。
 ///
 /// 原生不显示小数；不足 1 GB 的可移动盘退回 `size()`（`512 字节` / `1.00 MB`）。
@@ -299,6 +315,9 @@ fn fallback_timestamp(system: std::time::SystemTime, date_only: bool) -> String 
 
 /// 设备使用网络命名空间的类别，能展开的计算机不显示为「文件夹」。
 pub fn entry_kind(entry: &cabin_core::Entry) -> String {
+    if let Some(label) = &entry.shell_type {
+        return label.to_string();
+    }
     entry.network.as_ref().map_or_else(|| kind(entry.is_dir, entry.name()), |device| device.category.to_string())
 }
 
@@ -308,6 +327,9 @@ pub fn entry_kind(entry: &cabin_core::Entry) -> String {
 /// 的译文当键，切到英文后同一个文件的分桶值从「JPG 文件」变成「JPG file」，
 /// 已经存下的条件对不上。显示时才经 [`entry_kind_display_text_in`] 翻译。
 pub fn entry_kind_text(entry: &cabin_core::Entry) -> String {
+    if let Some(label) = &entry.shell_type {
+        return label.to_string();
+    }
     entry.network.as_ref().map_or_else(
         || kind_text(entry.is_dir, entry.name()),
         |device| device.category.to_string(),
@@ -379,6 +401,23 @@ mod tests {
         assert_eq!(size_in_kilobytes(1, false), "1 KB");
         assert_eq!(size_in_kilobytes(1025, false), "2 KB");
         assert_eq!(size_in_kilobytes(0, true), "");
+    }
+
+    #[test]
+    fn details_size_switches_to_megabytes_and_gigabytes() {
+        const MB: u64 = 1024 * 1024;
+        assert_eq!(size_column(0, false, true), "0 KB");
+        assert_eq!(size_column(1025, false, true), "2 KB");
+        assert_eq!(size_column(MB - 1, false, true), "1024 KB");
+        assert_eq!(size_column(MB, false, true), "1.00 MB");
+        assert_eq!(size_column(MB * 3 / 2, false, true), "1.50 MB");
+        assert_eq!(size_column(MB * 1024, false, true), "1.00 GB");
+        assert_eq!(size_column(MB * 1536, false, true), "1.50 GB");
+        // 关闭开关后回到全部整数 KB。
+        assert_eq!(size_column(MB * 3 / 2, false, false), "1536 KB");
+        assert_eq!(size_column(MB * 1024, false, false), "1048576 KB");
+        assert_eq!(size_column(0, true, true), "");
+        assert_eq!(size_column(MB * 2, true, true), "");
     }
 
     #[test]
