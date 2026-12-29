@@ -533,15 +533,22 @@ fn run_elevated(path: &Path, owner: isize, verb: &str) -> PortResult<()> {
 ///
 /// 与 [`launch`] 一样**不经过 Shell STA**：DDE 程序可能把 `ShellExecuteW` 拖住几秒。
 pub fn launch_command(command: &str, working_dir: &Path) -> PortResult<()> {
-    let file = HSTRING::from(command);
+    // 地址栏允许「裸程序名 + 参数」（`cmd /k`、`notepad "a b.txt"`）：拆出程序名与参数，
+    // 参数原样交给 Shell，程序仍按当前目录找（工作目录不变）。
+    let (program, params) =
+        cabin_core::cli::split_bare_command(command).unwrap_or((command.trim(), ""));
+    let file = HSTRING::from(program);
+    let params = (!params.is_empty()).then(|| HSTRING::from(params));
     let directory = HSTRING::from(working_dir.to_string_lossy().as_ref());
-    // SAFETY: 两个 HSTRING 在调用期间存活；`ShellExecuteW` 不要求先 CoInitialize。
+    // SAFETY: 三个 HSTRING 在调用期间存活；`ShellExecuteW` 不要求先 CoInitialize。
     let result = unsafe {
         ShellExecuteW(
             None,
             windows::core::w!("open"),
             &file,
-            PCWSTR::null(),
+            params
+                .as_ref()
+                .map_or(PCWSTR::null(), |params| PCWSTR(params.as_ptr())),
             &directory,
             SW_SHOWNORMAL,
         )

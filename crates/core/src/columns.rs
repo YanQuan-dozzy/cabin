@@ -634,7 +634,10 @@ pub trait TextMeasure {
     fn width(&self, text: &str, font_size: f64) -> f64;
 }
 
-/// 列宽自适应：表头与单元格各按自己的字号测量，取最大值，加内边距后夹到 `[min, max]`。
+/// 列宽自适应：表头与单元格各按自己的字号测量，取最大值，分别加各自的内边距后夹到 `[min, max]`。
+///
+/// 表头与内容除文字外占的宽度不同（表头还有筛选箭头与拖动手柄，名称单元格还有图标），
+/// 所以两种内边距分开传入；只加同一份会让较宽的那一侧被省略号截断。
 ///
 /// `max` 就是超长文本的截断点：超过它的列不再变宽，单元格自己用省略号收尾
 /// （XAML 的 `CharacterEllipsis`），所以一个 5000 像素的长文件名不会把列撑出屏幕。
@@ -646,16 +649,17 @@ pub fn autofit_column_width<'a>(
     measure: &dyn TextMeasure,
     header_font_size: f64,
     content_font_size: f64,
-    padding: f64,
+    header_padding: f64,
+    content_padding: f64,
     min: f64,
     max: f64,
 ) -> f64 {
-    let header_width = measure.width(header, header_font_size);
+    let header_width = measure.width(header, header_font_size) + header_padding;
     let content_width = values
         .into_iter()
-        .map(|value| measure.width(value, content_font_size))
+        .map(|value| measure.width(value, content_font_size) + content_padding)
         .fold(0.0, f64::max);
-    (header_width.max(content_width) + padding).clamp(min, max)
+    header_width.max(content_width).clamp(min, max)
 }
 
 /// 属性原始值 → 单元格文本。没有值时返回空串（列里留白，不写「未知」）。
@@ -781,25 +785,25 @@ mod tests {
             }
         }
         let measure = Fixed;
-        // 内容比表头宽：按内容算，再加内边距。
+        // 内容比表头宽：按内容算，再加内容自己的内边距（表头内边距不参与）。
         assert_eq!(
-            autofit_column_width("ab", ["中文"], &measure, 12.0, 14.0, 20.0, 40.0, 600.0),
+            autofit_column_width("ab", ["中文"], &measure, 12.0, 14.0, 36.0, 20.0, 40.0, 600.0),
             60.0
         );
-        // 表头比内容宽。
+        // 表头比内容宽：按表头算，并带上表头自己的内边距（筛选箭头 / 拖动手柄）。
         assert_eq!(
-            autofit_column_width("中文", ["ab"], &measure, 12.0, 14.0, 20.0, 40.0, 600.0),
-            60.0
+            autofit_column_width("中文", ["ab"], &measure, 12.0, 14.0, 36.0, 20.0, 40.0, 600.0),
+            76.0
         );
         // 超长名称被 max 截断：列不会跟着无限变宽。
         let long = "x".repeat(500);
         assert_eq!(
-            autofit_column_width("名称", [long.as_str()], &measure, 12.0, 14.0, 20.0, 40.0, 300.0),
+            autofit_column_width("名称", [long.as_str()], &measure, 12.0, 14.0, 36.0, 20.0, 40.0, 300.0),
             300.0
         );
         // 空列走表头；小于 min 时抬到 min。
         assert_eq!(
-            autofit_column_width("", [], &measure, 12.0, 14.0, 0.0, 40.0, 600.0),
+            autofit_column_width("", [], &measure, 12.0, 14.0, 0.0, 0.0, 40.0, 600.0),
             40.0
         );
     }

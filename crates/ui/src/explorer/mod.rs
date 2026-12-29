@@ -810,7 +810,7 @@ pub struct ExplorerView {
     /// 会话落盘的去抖定时器。导航期间只更新内存，停手 200ms 后写一次。
     session_timer: Option<ComponentTimer>,
     /// 上次异常退出留下的其它窗口会话；第一个窗口拿到后各开一个窗口。
-    pending_windows: Vec<cabin_core::session::Session>,
+    pending_windows: Vec<Startup>,
     /// 虚拟位置 → 已持久化的 PIDL 字节。
     ///
     /// `IPersistIDList` 要走一次 Shell 往返；会话在同一目录里可能按导航节拍重写多次，
@@ -957,16 +957,22 @@ impl Component for ExplorerView {
         // 每个恢复出来的标签对应的视图（与 `core.tabs` 的顺序一致）。
         let mut resume_views: Vec<Option<cabin_core::session::TabView>> = Vec::new();
         // 上次是被杀 / 崩溃时文件里会留下多个窗口：第一个给本窗口，其余各开一个。
-        let pending_windows: Vec<cabin_core::session::Session> =
-            sessions.into_iter().skip(1).collect();
+        let mut pending_windows: Vec<Startup> = sessions
+            .into_iter()
+            .skip(1)
+            .filter_map(Startup::from_session)
+            .collect();
 
         // 命令行给的文件要打开所在目录并选中；目录直接打开。先算好计划。
         //
-        // 多目标规则：Win11 每个目标
-        // 一个标签，各自的待选文件等该标签首次加载时恢复；Win10 没有标签条，只打开第一个
-        // 目标，其余丢弃并在状态栏提示——不再"只保留最后一个选区"。
+        // 多目标规则：Win11 每个目标一个标签，各自的待选文件等该标签首次加载时恢复；
+        // Win10 没有标签条，当前窗口打开第一个，其余各开一个窗口（与原生一致）。
         let launch = launch_plan(&request);
-        let (launch_targets, dropped_targets) = launch_tab_targets(&launch, theme.family().is_win11());
+        let (launch_targets, extra_targets) =
+            launch_window_targets(&launch, theme.family().is_win11());
+        for target in extra_targets {
+            pending_windows.push(Startup::launch(launch_target_request(target), Vec::new()));
+        }
         let mut launch_reveal: Vec<(TabId, Vec<PathBuf>)> = Vec::new();
         if let Some(tab) = &input.tab {
             match tab {
@@ -1392,17 +1398,11 @@ impl Component for ExplorerView {
             index_status_timer: None,
             pending_windows,
         };
-        // 命令行里认不出 / 写不完整的开关，以及 Win10 丢弃的多余目标，都在状态栏说明。
+        // 命令行里认不出 / 写不完整的开关在状态栏说明。
         // release 没有控制台，静默吞掉等于用户永远不知道参数没生效。
         let mut startup_notice: Vec<String> = Vec::new();
         if let Some(text) = launch_issues_notice(&input.issues) {
             startup_notice.push(text);
-        }
-        if dropped_targets > 0 {
-            startup_notice.push(tr_args(
-                "当前观感没有标签页，只打开了第一个位置；另有 {count} 个未打开",
-                &[("count", &dropped_targets.to_string())],
-            ));
         }
         if !startup_notice.is_empty() {
             view.notice = Some(startup_notice.join("；"));
@@ -1692,7 +1692,7 @@ impl Component for ExplorerView {
             }
             m @ (Msg::RenameDraft(..) | Msg::RenameSubmit | Msg::RenameCancel | Msg::RenameBoxPressed | Msg::FocusRenameEditor { .. } | Msg::RenameBatchDone { .. } | Msg::BatchRename | Msg::BatchEdit(..) | Msg::BatchDone { .. } | Msg::Undo | Msg::Redo | Msg::TransferTo(..) | Msg::TransferTarget { .. } | Msg::EditSelected | Msg::Refresh | Msg::Clip(..) | Msg::Paste | Msg::TransferChecked { .. } | Msg::Delete | Msg::NewFolder | Msg::CreateFolderWithSelection | Msg::Rename | Msg::DialogDraft(..) | Msg::DialogClosed(..) | Msg::ClipboardWritten { .. } | Msg::ClipboardRead(..) | Msg::ClipboardChanged | Msg::ClipboardUpdated(..) | Msg::CopyPath | Msg::PasteShortcut | Msg::NewItemMenu | Msg::RestoreFromRecycle { .. } | Msg::RecycleRestored(..) | Msg::EmptyRecycleBin | Msg::SetWallpaper | Msg::RunAsAdmin | Msg::TroubleshootCompatibility | Msg::TroubleshootDone(..) | Msg::SystemTask(..) | Msg::OpDone { .. } | Msg::CancelOp | Msg::ArchiveDone { .. } | Msg::UndoFailed { .. } | Msg::MapDrive | Msg::MapDriveEdit(..) | Msg::MapDriveBrowse | Msg::MapDriveBrowsed { .. } | Msg::MapDriveDone { .. } | Msg::DisconnectDone { .. } | Msg::Compress | Msg::OpenWith | Msg::OpenWithDone(..) | Msg::OpenPath(..) | Msg::FileOpened { .. } | Msg::FileOpProgress { .. } | Msg::FileOpItemDone { .. } | Msg::FileOpFinished { .. }) => self.update_file_ops(m, context),
             m @ (Msg::RightGesture { .. } | Msg::RightDropChosen { .. } | Msg::RowContext { .. } | Msg::GridContext { .. } | Msg::RibbonContext(..) | Msg::QatContext(..) | Msg::QatMenu | Msg::ViewMenu | Msg::CommandMoreMenu | Msg::DeleteMenu | Msg::RenameMenu | Msg::OrganizeMoreMenu | Msg::NavOptionsMenu | Msg::HomeTypeFilterMenu | Msg::BarMenu(..) | Msg::NewItemIcons(..) | Msg::SendToIcons(..) | Msg::ShellMenuPrepared { .. } | Msg::ShellMenuDiscovered(..) | Msg::NavContext(..) | Msg::NavProperties(..) | Msg::NavRecentContext(..) | Msg::NavThisPcContext | Msg::NavNetworkContext { .. } | Msg::NavNetworkMenuDone(..) | Msg::QuickAccessUnpinned(..) | Msg::NavMenuActionDone(..) | Msg::NavItemMenuDone { .. } | Msg::ColumnContext { .. } | Msg::ColumnEdit(..) | Msg::SortMenu | Msg::GroupMenu | Msg::ColumnChooser | Msg::RecentMenu | Msg::AddressHistory | Msg::HistoryMenu { .. } | Msg::TransferMenu(..)) => self.update_menus(m, context),
-            m @ (Msg::OpenHashes | Msg::HashesDone { .. } | Msg::OpenDataStreams
+            m @ (Msg::OpenHashes | Msg::HashesProgress { .. } | Msg::HashesDone { .. } | Msg::OpenDataStreams
                 | Msg::DataStreamsLoaded { .. } | Msg::DataStreamAdd | Msg::DataStreamDelete(..)
                 | Msg::RunAsAnotherUser | Msg::InstallFont | Msg::InstallCertificate
                 | Msg::InstallDriver | Msg::SetLockScreen | Msg::SetSlideshow

@@ -589,9 +589,9 @@ impl ExplorerView {
                 is_dir: meta.is_dir(),
             },
             Err(_) => {
-                // 只有"裸名字"才当程序：带分隔符或盘符的输入是用户写错的路径，
+                // 只有"裸名字"（可带参数）才当程序：带分隔符或盘符的输入是用户写错的路径，
                 // 沿用旧的目录加载错误，不要拿一个不存在的路径去启动程序。
-                let bare_name = !command.contains(['\\', '/', ':']);
+                let bare_name = cabin_core::cli::split_bare_command(&command).is_some();
                 match working_dir.filter(|_| bare_name) {
                     Some(dir) => Msg::AddressCommandLaunched {
                         command: command.clone(),

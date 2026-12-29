@@ -62,6 +62,9 @@ enum Inst {
     Start,
     /// 只在文本末尾成立。
     End,
+    /// 零宽词边界：`false` 对应 `\b`（前后词性不同），`true` 对应 `\B`（相同）。
+    /// 词性与 `\w` 共用同一套 ASCII 字母数字与下划线。
+    WordBoundary(bool),
     /// 优先走 `0`，失败再走 `1`；只影响命中路径的选择，不影响布尔结果。
     Split(usize, usize),
     Jmp(usize),
@@ -148,7 +151,6 @@ impl Regex {
     /// 文本里是否存在一段被模式命中的子串。
     pub fn is_match(&self, text: &str) -> bool {
         let chars: Vec<char> = text.chars().collect();
-        let len = chars.len();
         let states = self.program.len();
         let mut current: Vec<usize> = Vec::with_capacity(16);
         let mut next: Vec<usize> = Vec::with_capacity(16);
@@ -156,7 +158,15 @@ impl Regex {
         let mut seen = vec![0u32; states];
         let mut generation = 1u32;
 
-        self.add_thread(0, 0, len, &mut current, &mut stack, &mut seen, generation);
+        self.add_thread(
+            0,
+            0,
+            &chars,
+            &mut current,
+            &mut stack,
+            &mut seen,
+            generation,
+        );
         if self.accepts(&current) {
             return true;
         }
@@ -168,7 +178,7 @@ impl Regex {
                     self.add_thread(
                         pc + 1,
                         pos + 1,
-                        len,
+                        &chars,
                         &mut next,
                         &mut stack,
                         &mut seen,
@@ -178,7 +188,7 @@ impl Regex {
             }
             // 无锚点时，每个位置都可能是命中起点：每读一个字符就补注入一次初始状态。
             // `^` 只在 pos == 0 成立，由 `Start` 指令自己挡住其余位置。
-            self.add_thread(0, pos + 1, len, &mut next, &mut stack, &mut seen, generation);
+            self.add_thread(0, pos + 1, &chars, &mut next, &mut stack, &mut seen, generation);
             if self.accepts(&next) {
                 return true;
             }
@@ -281,7 +291,7 @@ impl Regex {
                     0,
                     start_slots,
                     pos,
-                    len,
+                    chars,
                     &mut current,
                     &mut seen,
                     generation,
@@ -305,7 +315,7 @@ impl Regex {
                         pc + 1,
                         slots,
                         pos + 1,
-                        len,
+                        chars,
                         &mut next,
                         &mut seen,
                         generation,
@@ -346,12 +356,13 @@ impl Regex {
         start: usize,
         start_slots: Vec<usize>,
         pos: usize,
-        len: usize,
+        chars: &[char],
         out: &mut Vec<(usize, Vec<usize>)>,
         seen: &mut [u32],
         generation: u32,
         stack: &mut Vec<(usize, Vec<usize>)>,
     ) {
+        let len = chars.len();
         stack.clear();
         stack.push((start, start_slots));
         while let Some((pc, mut slots)) = stack.pop() {
@@ -381,6 +392,11 @@ impl Regex {
                         stack.push((pc + 1, slots));
                     }
                 }
+                Inst::WordBoundary(negated) => {
+                    if boundary_matches(chars, pos, *negated) {
+                        stack.push((pc + 1, slots));
+                    }
+                }
                 _ => out.push((pc, slots)),
             }
         }
@@ -399,12 +415,13 @@ impl Regex {
         &self,
         start: usize,
         pos: usize,
-        len: usize,
+        chars: &[char],
         out: &mut Vec<usize>,
         stack: &mut Vec<usize>,
         seen: &mut [u32],
         generation: u32,
     ) {
+        let len = chars.len();
         stack.clear();
         stack.push(start);
         while let Some(pc) = stack.pop() {
@@ -427,6 +444,11 @@ impl Regex {
                 }
                 Inst::End => {
                     if pos == len {
+                        stack.push(pc + 1);
+                    }
+                }
+                Inst::WordBoundary(negated) => {
+                    if boundary_matches(chars, pos, *negated) {
                         stack.push(pc + 1);
                     }
                 }
@@ -515,7 +537,7 @@ impl Parser {
                 },
                 _ => break,
             };
-            if matches!(node, Node::Empty | Node::Inst(Inst::Start | Inst::End)) {
+            if matches!(node, Node::Empty | Node::Inst(Inst::Start | Inst::End | Inst::WordBoundary(_))) {
                 return Err(RegexError("正则表达式有误：量词前没有可重复的字符"));
             }
             // 允许 `a*?` / `a+?` 这类非贪婪写法：布尔匹配不需要区分贪婪与否，吞掉后缀。
@@ -693,7 +715,8 @@ impl Parser {
                 negated: true,
                 ranges: space_ranges(),
             }))),
-            'b' | 'B' => Err(RegexError("正则表达式有误：不支持词边界断言")),
+            'b' => Ok(Node::Inst(Inst::WordBoundary(false))),
+            'B' => Ok(Node::Inst(Inst::WordBoundary(true))),
             'n' => Ok(self.literal('\n')),
             'r' => Ok(self.literal('\r')),
             't' => Ok(self.literal('\t')),
@@ -792,6 +815,21 @@ impl Parser {
 /// 匹配时对输入字符的大小写折叠。现有模式编译按首字符折叠，两边保持一致。
 fn fold_char(ch: char) -> char {
     ch.to_lowercase().next().unwrap_or(ch)
+}
+
+/// 位置 `pos` 是否满足词边界指令（`negated` 为 true 表示 `\B`）。
+///
+/// 前后判断用与 `\w` 同一套 ASCII 字母数字与下划线：`\bfoo\b` 不会在 `中foo` 里命中，
+/// 因为汉字不属于 `\w`（大小写不敏感也只折叠 ASCII，不影响这里的词性）。
+fn boundary_matches(chars: &[char], pos: usize, negated: bool) -> bool {
+    let word = |index: usize| {
+        chars
+            .get(index)
+            .is_some_and(|&ch| ch.is_ascii_alphanumeric() || ch == '_')
+    };
+    let before = pos > 0 && word(pos - 1);
+    let after = word(pos);
+    (before != after) != negated
 }
 
 fn word_ranges() -> Vec<(char, char)> {
@@ -929,6 +967,29 @@ mod tests {
     }
 
     #[test]
+    fn word_boundaries_are_zero_width_and_follow_ascii_word_class() {
+        assert!(yes("\\breport\\b", "my report.txt"));
+        assert!(!yes("\\breport\\b", "reports.txt"));
+        assert!(!yes("\\breport\\b", "myreport.txt"));
+        assert!(yes("\\Bfoo", "barfoo.txt"), "词中间的 \\B 成立");
+        assert!(!yes("\\Bfoo", "foo.txt"), "名字开头是词边界，\\B 不成立");
+        // 词性按 ASCII 的 `\w` 判定（与字符类共用）：汉字算非词字符，所以它和字母之间是边界；
+        // 汉字自身两侧都不是词字符，`\b中` 不成立。
+        assert!(yes("\\bfoo\\b", "中foo"));
+        assert!(yes("\\bfoo\\b", "中 foo"), "空白同样构成词边界");
+        assert!(!yes("\\b中", "中"), "零宽断言不消费字符，只能按 \\w 的词性判定");
+        assert!(yes("^\\w+\\b", "word"));
+        assert!(yes("\\b\\d{4}\\b", "cabin-2026.log"));
+        // 捕获与替换路径同样支持零宽断言（不能只在 is_match 里生效）。
+        let regex = Regex::compile("\\bfoo\\b", false).expect("有效模式");
+        assert_eq!(
+            regex.replace_all("foo foobar foo", "X").as_deref(),
+            Some("X foobar X")
+        );
+        assert!(Regex::compile("\\b+", false).is_err(), "零宽断言不能带量词");
+    }
+
+    #[test]
     fn quantifiers() {
         assert!(yes("ab*c", "ac"));
         assert!(yes("ab*c", "abbbc"));
@@ -995,7 +1056,7 @@ mod tests {
         assert!(error("a{3,2}").contains("上限小于下限"));
         assert!(error("a{999}").contains("过于复杂"));
         assert!(error("ab\\").contains("反斜杠"));
-        assert!(error("a\\b").contains("词边界"));
+        assert!(error("\\b+").contains("量词前"));
         assert!(error("[z-a]").contains("起止颠倒"));
     }
 

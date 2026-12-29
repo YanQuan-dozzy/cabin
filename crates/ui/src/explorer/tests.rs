@@ -1671,6 +1671,33 @@ fn autofit_width_covers_header_and_content() {
     assert!(autofit_width(&[row("a")], ColumnId::Size, &tokens) >= ColumnWidths::MIN);
 }
 
+/// Win11 观感下：列头留着常驻筛选箭头与拖动手柄，沿用自 Win10 的窄列宽不能把标题截掉。
+#[test]
+fn win11_column_widths_keep_header_and_size_values_visible() {
+    let win11 = cabin_ui_kit::Tokens::for_family(ThemeFamily::Win11);
+    let win10 = cabin_ui_kit::Tokens::for_family(ThemeFamily::Win10);
+    for column in [ColumnId::Name, ColumnId::DateModified, ColumnId::Type, ColumnId::Size] {
+        let header = tr(column_label(column));
+        let label = measure_text_width(header, win11.details_header_font_size, &win11);
+        let room = column_min_width(column, &win11) - column_header_padding(&win11);
+        assert!(room >= label - 1e-9, "{column:?} 列标题仍会被截断");
+    }
+    // 19045 上从 Win10 观感沿用下来的 71.2 DIP「大小」列：标题与 130 KB 都要完整显示。
+    let size_min = column_min_width(ColumnId::Size, &win11);
+    assert!(size_min > 71.2);
+    let cell_room = size_min - win11.details_column_padding * 2.0;
+    assert!(cell_room >= measure_text_width("130 KB", win11.file_font_size, &win11));
+    // Win10 仍保持原生那种可以拖得比标题更窄的窄列行为。
+    assert_eq!(column_min_width(ColumnId::Size, &win10), ColumnWidths::MIN);
+    // 双击自适应要按表头 / 单元格各自的内边距算，不能再把 Win11 列头截掉。
+    let rows = [Row { size: "130 KB".into(), ..Row::empty() }];
+    let fitted = autofit_width(&rows, ColumnId::Size, &win11);
+    let header_room = fitted - column_header_padding(&win11);
+    assert!(header_room >= measure_text_width(tr("大小"), win11.details_header_font_size, &win11) - 1e-9);
+    let content_room = fitted - win11.details_column_padding * 2.0;
+    assert!(content_room >= measure_text_width("130 KB", win11.file_font_size, &win11));
+}
+
 /// 标记 / 作者 / 标题列：单元格取各自的文本，筛选与分组在空值时给出中文兜底。
 #[test]
 fn property_columns_render_their_text_and_bucket_empty_values() {
@@ -2806,22 +2833,29 @@ fn select_targets_open_the_parent_even_when_the_target_is_a_directory() {
     std::fs::remove_dir_all(&dir).expect("清理临时目录");
 }
 
-/// 多目标的打开规则：有标签条时全部打开，没有时只留第一个并报丢弃数。
+/// 多目标的打开规则：有标签条时全进当前窗口的标签，没有时第一个进当前窗口、
+/// 其余各开一个窗口（与原生一致）。
 #[test]
-fn multiple_launch_targets_keep_the_first_without_tabs() {
+fn multiple_launch_targets_share_or_split_windows_by_profile() {
     let plan = vec![
         LaunchTarget { dir: PathBuf::from(r"C:\a"), files: Vec::new() },
-        LaunchTarget { dir: PathBuf::from(r"C:\b"), files: Vec::new() },
+        LaunchTarget { dir: PathBuf::from(r"C:\b"), files: vec![PathBuf::from(r"C:\b\x.txt")] },
     ];
-    let (targets, dropped) = launch_tab_targets(&plan, true);
+    let (targets, extra) = launch_window_targets(&plan, true);
     assert_eq!(targets.len(), 2);
-    assert_eq!(dropped, 0);
-    let (targets, dropped) = launch_tab_targets(&plan, false);
+    assert!(extra.is_empty());
+    let (targets, extra) = launch_window_targets(&plan, false);
     assert_eq!(targets.len(), 1);
     assert_eq!(targets[0].dir, PathBuf::from(r"C:\a"));
-    assert_eq!(dropped, 1);
-    // 单个目标没有取舍，也不该提示。
-    assert_eq!(launch_tab_targets(&plan[..1], false).1, 0);
+    assert_eq!(extra.len(), 1);
+    assert_eq!(extra[0].dir, PathBuf::from(r"C:\b"));
+    // 另开窗口的请求带着原来的待选文件（/select, 或命令行传文件）。
+    let request = launch_target_request(&extra[0]);
+    assert_eq!(request.paths, vec![PathBuf::from(r"C:\b")]);
+    assert_eq!(request.select, vec![PathBuf::from(r"C:\b\x.txt")]);
+    // 单个目标没有取舍，也不该另开窗口。
+    let (_, extra) = launch_window_targets(&plan[..1], false);
+    assert!(extra.is_empty());
 }
 
 /// 加载完成后按路径找回条目下标（忽略大小写），找不到的跳过。

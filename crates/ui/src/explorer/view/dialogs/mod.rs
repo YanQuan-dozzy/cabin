@@ -165,6 +165,29 @@ impl ExplorerView {
                 .into()];
             if state.running {
                 rows.push(secondary(tr("正在计算哈希…").to_string()));
+                let (read, total) = state.progress;
+                if total > 0 {
+                    let ratio = (read as f64 / total as f64).clamp(0.0, 1.0);
+                    rows.push(
+                        ProgressBar::new()
+                            .minimum(0.0)
+                            .maximum(100.0)
+                            .value(ratio * 100.0)
+                            .height(tokens.progress_bar_height)
+                            .into(),
+                    );
+                    let read_text = crate::format::size(read, false);
+                    let total_text = crate::format::size(total, false);
+                    let percent = format!("{:.0}", ratio * 100.0);
+                    rows.push(secondary(tr_args(
+                        "已读取 {read} / {total}（{percent}%）",
+                        &[
+                            ("read", &read_text),
+                            ("total", &total_text),
+                            ("percent", &percent),
+                        ],
+                    )));
+                }
             }
             if let Some(error) = &state.error {
                 rows.push(secondary(error.clone()));

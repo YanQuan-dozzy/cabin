@@ -12,6 +12,7 @@ This guide covers the main features, entry points, and limitations by topic. Ent
   - `/n`, `/separate`, `--new-window`: always open a new window.
   - `/e`: equivalent to a normal open; `/root,<path>` ignores the switch and opens the path as usual.
   - Unrecognized or incomplete switches are not silently dropped; the status bar explains them.
+- When launched with multiple locations: the Windows 11 look opens one tab per location and restores each selection; the Windows 10 look opens the first in the current window and each remaining location in its own window.
 - Settings live in `%LOCALAPPDATA%\Cabin\settings.txt`, session state in `session.txt`, and crash logs in `%LOCALAPPDATA%\Cabin\crashes\`.
 
 ## 2. Appearance, theme, language, and text size
@@ -25,9 +26,9 @@ This guide covers the main features, entry points, and limitations by topic. Ent
 ## 3. Browsing and navigation
 
 - **Home / Quick access**: pinned folders, frequent folders, drives, and recent files. The Windows 11 look offers collapsible groups and drive cards; the Windows 10 look merges pinned and frequent items into “Frequent folders”. On Windows 11 with file favorites support, local favorites are shown as well.
-- **Navigation pane**: Home, Gallery (Windows 11), Quick access, OneDrive, This PC, Libraries, Network, Control Panel, Recycle Bin, and Linux (WSL, when a distribution is installed; only distribution names are listed under it). With “Show all folders” enabled, the Desktop node mirrors the real Desktop namespace and refreshes when Windows changes it.
+- **Navigation pane**: Home, Gallery (Windows 11), Quick access, OneDrive, This PC, Libraries, Network, Control Panel, Recycle Bin, and Linux (WSL, when a distribution is installed; only distribution names are listed under it). With “Show all folders” enabled, the Desktop node mirrors the real Desktop namespace and refreshes when Windows changes it. The Libraries list is re-read each time it is expanded and when system change notifications arrive.
 - **Navigation pane context menus**: folders, drives, and the This PC row reuse the full item commands (including open in new tab / new window, custom menu, and third-party extensions). The This PC row also offers expand / collapse, add a network location, map or disconnect a network drive, refresh, and Computer Management; drives can rename the volume label, format, and pin. Right-clicking the Network row expands or collapses it, opens a new window (or a new tab in the Windows 11 look), maps or disconnects network drives, and opens network properties.
-- **Address bar**: click a path segment to jump to a sibling; click the empty area or press `Ctrl+L` / `Alt+D` to edit. Supports `~`, `~\AppData`, `\\server\share`, and bare program names (e.g. `cmd`, `notepad`). Completion covers path segments and UNC servers/shares.
+- **Address bar**: click a path segment to jump to a sibling; click the empty area or press `Ctrl+L` / `Alt+D` to edit. Supports `~`, `~\AppData`, `\\server\share`, and bare program names (e.g. `cmd`, `notepad`, optionally with arguments such as `notepad "a b.txt"`). Completion covers path segments and UNC servers/shares.
 - **Network**: press Enter on `\\` or choose Network in the navigation pane to see discovered devices in batches; double-click a computer to browse its shares. `\\server` opens the server page. Right-click a computer to browse its shares, pin it to Quick access, or connect with Remote Desktop; right-click empty space to change the view, sort or group by name or type, and refresh. The Network page remembers its own view and sort settings. Shift+right-click or “Show more options” opens the classic system menu.
 - **Gallery (Windows 11 look)**: collects common images and videos from the Pictures folder and extra added folders, grouped by month using the taken date (or modified date). Items are ordinary files and support open, properties, delete, and preview.
 - **Tabs and windows**:
@@ -62,7 +63,7 @@ This guide covers the main features, entry points, and limitations by topic. Ent
 - **Rule-based batch actions**: the same dialog filters items by extension, name, size, date, and attributes, and applies rename, move to folder, or set attributes to selected items.
 - **Archive and extract**: Windows 11 “Compress to” creates ZIP, 7z, and TAR archives with the written entry count in the status bar. “Extract to “<name>”” works for one or many archives, creates a new non-conflicting folder at the current location, and shares one progress card and cancel entry. Double-click a ZIP / archive to browse it as a namespace; deleting and cutting items out work inside archives, while new folder and rename are disabled there.
 - **Duplicate finder**: Windows 11 “…” → Find duplicate files…, or the Windows 10 Organize group. Scans in three stages (size grouping → head/tail block fingerprints → full-file hashes) with parallel reads; results list a suggested keeper and candidate copies per group, and checked candidates can be moved to the Recycle Bin in one batch (undoable). Scans are cancellable and skip symlinks, cloud placeholders, and unreadable files; hard links count once.
-- **File hashes and data streams**: the command palette offers “File hashes…” (CRC32 / MD5 / SHA1 / SHA256 / SHA384 / SHA512, with paste-to-compare) and “Data streams…” (list NTFS alternate data streams, create or delete user-created streams).
+- **File hashes and data streams**: the command palette offers “File hashes…” (CRC32 / MD5 / SHA1 / SHA256 / SHA384 / SHA512, with a progress bar and read / total percentage while hashing, plus paste-to-compare) and “Data streams…” (list NTFS alternate data streams, create or delete user-created streams).
 - **Folder operations**: the command palette offers new folder from selected items, flatten folder, calculate folder size, format drive, open in VS Code, and more. Arrangement order supports folders first / files first / mixed.
 - **Install and personalize**: the command palette offers install font, install certificate, install driver, set lock screen / slideshow background, open terminal as administrator, and more.
 - **Workspaces**: Windows 10 File → Workspaces… (also in the command palette) saves all tabs of the current window — location, view, sort, search, and restore point — as a named workspace, up to 24.
@@ -89,7 +90,7 @@ Press `Ctrl+F`, `F3`, or `Ctrl+E` to focus the search box. Starting from a norma
 | `regex:<pattern>` | Regex match on the file name, e.g. `regex:^report\d+\.txt$` |
 | `content:"phrase"` (or `内容:"短语"`) | Search file contents |
 
-- `regex:` supports literals, `.`, `*` / `+` / `?` / `{m,n}`, groups, `|`, character classes, `\d \w \s`, and `^` / `$` anchors. Lookahead, backreferences, and word boundaries are not supported. Quote patterns containing spaces. Repeats are capped at 256 and instructions at 8192; exceeding a limit reports an error instead of truncating.
+- `regex:` supports literals, `.`, `*` / `+` / `?` / `{m,n}`, groups, `|`, character classes, `\d \w \s`, `^` / `$` anchors, and word boundaries `\b` / `\B` (ASCII `\w`). Lookahead and backreferences are not supported. Quote patterns containing spaces. Repeats are capped at 256 and instructions at 8192; exceeding a limit reports an error instead of truncating.
 - Settings → Search → Fuzzy matching enables subsequence matching (e.g. `rpt` matches `report.txt`); fuzzy hits rank after prefix and substring hits.
 
 ### Content search and indexes

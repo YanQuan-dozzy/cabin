@@ -160,6 +160,32 @@ fn unquote(text: &str) -> &str {
         .unwrap_or(text)
 }
 
+/// 把地址栏里的「裸程序名 + 参数」拆开：第一个词必须是不带目录的裸名字
+/// （不含 `\`、`/`、`:`），后面剩下的整段原样当参数交给 ShellExecute。
+///
+/// 返回 `None` 表示这不是裸程序调用（带路径 / 盘符的输入应当继续按路径处理）。
+/// 支持 `"程序" 参数` 的引号写法；参数里的引号保持原样，由 Shell 解释。
+pub fn split_bare_command(input: &str) -> Option<(&str, &str)> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let (program, rest) = match trimmed.strip_prefix('"') {
+        Some(after) => {
+            let end = after.find('"')?;
+            (&after[..end], after[end + 1..].trim())
+        }
+        None => match trimmed.find(char::is_whitespace) {
+            Some(index) => (&trimmed[..index], trimmed[index..].trim()),
+            None => (trimmed, ""),
+        },
+    };
+    if program.is_empty() || program.contains(['\\', '/', ':']) {
+        return None;
+    }
+    Some((program, rest))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -281,6 +307,22 @@ mod tests {
             options.issues,
             vec![LaunchIssue::Unsupported("/idlist,".to_string())]
         );
+    }
+
+    #[test]
+    fn bare_program_command_splits_name_and_arguments() {
+        assert_eq!(split_bare_command("cmd /k"), Some(("cmd", "/k")));
+        assert_eq!(split_bare_command("  notepad  "), Some(("notepad", "")));
+        assert_eq!(
+            split_bare_command("notepad \"C:\\我的 文件.txt\""),
+            Some(("notepad", "\"C:\\我的 文件.txt\""))
+        );
+        assert_eq!(split_bare_command("\"cmd\" /c dir"), Some(("cmd", "/c dir")));
+        // 带路径 / 盘符的输入仍按路径处理，不能拿整段去启动程序。
+        assert_eq!(split_bare_command(r"C:\Windows\notepad.exe"), None);
+        assert_eq!(split_bare_command("tools/run.exe"), None);
+        assert_eq!(split_bare_command(""), None);
+        assert_eq!(split_bare_command("\"unterminated"), None);
     }
 
     #[test]

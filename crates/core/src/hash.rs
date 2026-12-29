@@ -176,8 +176,22 @@ const READ_CHUNK: usize = 64 * 1024;
 
 /// 从任意读取器计算全部六种摘要。
 pub fn hash_reader<R: Read>(reader: &mut R, cancel: &CancelToken) -> Result<HashResults, HashError> {
+    hash_stream(reader, cancel, None, |_, _| {})
+}
+
+/// 读盘并逐块回报已读字节数；`total` 是打开文件时拿到的长度，取不到时为 `0`。
+///
+/// 为什么单独开函数而不是改 [`hash_file`] 的签名：不关心进度的调用方（测试、批量工具）
+/// 不必写一个空闭包；回调在后台线程上执行，调用方负责节流。
+fn hash_stream<R: Read>(
+    reader: &mut R,
+    cancel: &CancelToken,
+    total: Option<u64>,
+    mut progress: impl FnMut(u64, u64),
+) -> Result<HashResults, HashError> {
     let mut hasher = MultiHasher::new();
     let mut buffer = vec![0u8; READ_CHUNK];
+    let mut read_total = 0u64;
     loop {
         if cancel.is_cancelled() {
             return Err(HashError::Cancelled);
@@ -189,14 +203,28 @@ pub fn hash_reader<R: Read>(reader: &mut R, cancel: &CancelToken) -> Result<Hash
             Err(error) => return Err(HashError::Io(error)),
         };
         hasher.update(&buffer[..read]);
+        read_total += read as u64;
+        progress(read_total, total.unwrap_or(0));
     }
     Ok(hasher.finalize())
 }
 
 /// 计算本地文件的全部六种摘要。目录、虚拟位置或没有权限时返回 IO 错误。
 pub fn hash_file(path: &Path, cancel: &CancelToken) -> Result<HashResults, HashError> {
+    hash_file_with_progress(path, cancel, |_, _| {})
+}
+
+/// 与 [`hash_file`] 相同，但每读一块调用 `progress(已读字节, 总字节)`。
+///
+/// 总字节来自打开文件时的长度；文件被截断 / 增长时进度只作参考，最终结果仍以实际读到的内容为准。
+pub fn hash_file_with_progress(
+    path: &Path,
+    cancel: &CancelToken,
+    progress: impl FnMut(u64, u64),
+) -> Result<HashResults, HashError> {
     let mut file = File::open(path)?;
-    hash_reader(&mut file, cancel)
+    let total = file.metadata().map(|meta| meta.len()).ok();
+    hash_stream(&mut file, cancel, total, progress)
 }
 
 /// 把用户粘贴的摘要与结果比对：去掉首尾空白、忽略大小写。
@@ -923,6 +951,26 @@ mod tests {
             hash_reader(&mut reader, &cancel),
             Err(HashError::Cancelled)
         ));
+    }
+
+    #[test]
+    fn hash_file_with_progress_reports_growing_byte_counts() {
+        let dir = std::env::temp_dir();
+        let path = dir.join(format!("cabin-hash-progress-{}.bin", std::process::id()));
+        // 160 KiB = 两个整块 + 半块：至少回调三次，且总字节与最终已读数一致。
+        let data: Vec<u8> = (0..160 * 1024).map(|index| (index % 251) as u8).collect();
+        std::fs::write(&path, &data).expect("写临时文件");
+        let cancel = CancelToken::new();
+        let mut seen: Vec<(u64, u64)> = Vec::new();
+        let results = hash_file_with_progress(&path, &cancel, |read, total| seen.push((read, total)))
+            .expect("哈希应成功");
+        let _ = std::fs::remove_file(&path);
+
+        assert!(seen.len() >= 3, "分块读取应当多次回报进度：{seen:?}");
+        assert!(seen.windows(2).all(|pair| pair[0].0 < pair[1].0), "已读字节应单调增长");
+        assert!(seen.iter().all(|(_, total)| *total == data.len() as u64));
+        assert_eq!(seen.last().copied(), Some((data.len() as u64, data.len() as u64)));
+        assert_eq!(results, digest(&data));
     }
 
     #[test]

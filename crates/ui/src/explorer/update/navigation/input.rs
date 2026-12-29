@@ -325,12 +325,9 @@ impl ExplorerView {
                         let _ = completion.clone().complete(Msg::SystemThemeChanged);
                     });
                 }
-                // 上次异常退出时留下的其它窗口：各开一个，并带上它自己那一份位置。
+                // 上次异常退出 / Win10 多位置启动时留下的其它窗口：各开一个，并带上它自己那一份位置或启动请求。
                 // 正常退出的文件里只有一个窗口，这里不会做任何事。
-                for session in std::mem::take(&mut self.pending_windows) {
-                    let Some(startup) = Startup::from_session(session) else {
-                        continue;
-                    };
+                for startup in std::mem::take(&mut self.pending_windows) {
                     if !context.open_window::<ExplorerView>(startup) {
                         break;
                     }

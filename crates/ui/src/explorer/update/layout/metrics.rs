@@ -118,7 +118,9 @@ impl ExplorerView {
             // 追加属性列（VIEW-2）共用默认宽度；拖动后按列记住。
             _ => tokens.col_property_width,
         };
-        self.core.settings.columns.effective(column, fallback)
+        let width = self.core.settings.columns.effective(column, fallback);
+        // Win11 列头常驻筛选箭头、内边距更宽：旧观感沿用下来的窄列宽不能把标题截掉。
+        width.max(column_min_width(column, &tokens))
     }
     pub(in crate::explorer) fn pane_divider_visible(&self, divider: PaneDivider) -> bool {
         match divider {

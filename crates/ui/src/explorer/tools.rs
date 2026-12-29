@@ -13,7 +13,7 @@ use super::*;
 use cabin_core::file_kinds::{
     is_certificate_file, is_font_file, is_inf_file, is_wallpaper_image,
 };
-use cabin_core::hash::{hash_file, HashResults};
+use cabin_core::hash::{hash_file_with_progress, HashResults};
 use cabin_core::streams::{
     parse_zone_id, preview_stream, validate_stream_name, StreamPreview, MAX_STREAM_PREVIEW,
     ZONE_STREAM_NAME,
@@ -28,6 +28,8 @@ pub(super) struct HashState {
     pub(super) results: Option<HashResults>,
     pub(super) error: Option<String>,
     pub(super) running: bool,
+    /// 读盘进度 `(已读字节, 总字节)`；总字节取不到时为 0（只显示不确定进度）。
+    pub(super) progress: (u64, u64),
     /// 关掉对话框时置位，让后台线程在下一块读盘前收手。
     pub(super) cancel: CancelToken,
 }
@@ -255,6 +257,14 @@ impl ExplorerView {
     ) {
         match message {
             Msg::OpenHashes => self.open_hashes(context),
+            Msg::HashesProgress { token, read, total } => {
+                if token != self.tools_token {
+                    return;
+                }
+                if let Some(DialogState { kind: DialogKind::Hashes { state }, .. }) = &mut self.dialog {
+                    state.progress = (read, total);
+                }
+            }
             Msg::HashesDone { token, result } => {
                 if token != self.tools_token {
                     return;
@@ -461,13 +471,27 @@ impl ExplorerView {
                     results: None,
                     error: None,
                     running: true,
+                    progress: (0, 0),
                     cancel: cancel.clone(),
                 }),
             },
             draft: String::new(),
         });
+        let progress = context.completion();
         context.spawn_background(move |_| {
-            let result = hash_file(&path, &cancel).map_err(|error| error.to_string());
+            // 按整百分比节流：大文件每个 64 KiB 块都发一次会把消息队列灌满，界面反而更卡。
+            let mut last_percent = u64::MAX;
+            let result = hash_file_with_progress(&path, &cancel, |read, total| {
+                if total == 0 {
+                    return;
+                }
+                let percent = read.saturating_mul(100) / total;
+                if percent != last_percent {
+                    last_percent = percent;
+                    let _ = progress.clone().complete(Msg::HashesProgress { token, read, total });
+                }
+            })
+            .map_err(|error| error.to_string());
             Msg::HashesDone { token, result }
         });
     }

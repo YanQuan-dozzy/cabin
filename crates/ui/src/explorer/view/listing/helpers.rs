@@ -87,25 +87,54 @@ impl cabin_core::columns::TextMeasure for MeasuredText<'_> {
     }
 }
 
+/// 列头除文字外占的宽度：两侧内边距、右缘拖动手柄，以及 Win11 常驻的筛选箭头。
+///
+/// 与 `resizable_header` 里 `STAR + 筛选箭头 + 拖动手柄` 的排版算式保持一致：
+/// 少算一段，自适应后的列宽就会把列标题截成省略号。
+pub(in crate::explorer) fn column_header_padding(tokens: &cabin_ui_kit::Tokens) -> f64 {
+    let mut padding = tokens.details_column_padding * 2.0 + tokens.column_resize_handle;
+    if tokens.family.is_win11() {
+        // 筛选箭头常驻；再留 2 DIP 余量，避免 110% 文本缩放与布局取整把刚好等宽的标题判成溢出。
+        padding += tokens.column_filter_arrow + 2.0;
+    }
+    padding
+}
+
+/// 该列在当前 profile 下能完整显示列标题的宽度下限。
+///
+/// Win11 的列头两侧内边距更宽、筛选箭头常态占位，从 Win10 观感沿用下来的窄列宽
+/// （或旧版自适应算出的宽度）会把「大小」这类标题截成「大..」，右对齐的大小值也跟着缺字。
+/// 只抬高渲染 / 拖动时的实际宽度，不改写设置里保存的数值；Win10 仍保持原生那种
+/// 可以拖得比标题更窄的窄列行为。
+pub(in crate::explorer) fn column_min_width(column: ColumnId, tokens: &cabin_ui_kit::Tokens) -> f64 {
+    if !tokens.family.is_win11() {
+        return ColumnWidths::MIN;
+    }
+    let label = tr(details_column_label(column, tokens));
+    let width = measure_text_width(label, tokens.details_header_font_size, tokens)
+        + column_header_padding(tokens);
+    width.max(ColumnWidths::MIN)
+}
+
 /// 双击列头 / 「将所有列调整为合适的大小」的宽度：表头与单元格都按**实际文本**测量。
 ///
 /// 表头文字也参与：中文列头的宽度常常大于内容，不量它就会把表头截掉。
-/// 名称列另有上限 `ColumnWidths::NAME_MAX`；超长文件名在这里被上限截断，
-/// 单元格本身用 `CharacterEllipsis` 收尾（`cell` / `name_cell`），不会撑破列宽。
+/// 表头与单元格的内边距分开算：表头要留给筛选箭头与拖动手柄，单元格只有两侧内边距
+/// （名称列再加行首图标）。名称列另有上限 `ColumnWidths::NAME_MAX`；超长文件名在这里
+/// 被上限截断，单元格本身用 `CharacterEllipsis` 收尾（`cell` / `name_cell`），不会撑破列宽。
 pub(in crate::explorer) fn autofit_width(
     rows: &[Row],
     column: ColumnId,
     tokens: &cabin_ui_kit::Tokens,
 ) -> f64 {
-    let mut padding = tokens.details_column_padding * 2.0;
-    if !tokens.family.is_win11() {
-        // Win10 列头常态只给右侧拖动手柄让位，双击适配时要把这段也算进去。
-        padding += tokens.column_resize_handle;
-    }
-    if column == ColumnId::Name {
-        // 名称单元格前面还有一个图标格：不加上它，自适应会把名字截掉一截。
-        padding += tokens.details_row_icon_size + tokens.icon_gap;
-    }
+    let header_padding = column_header_padding(tokens);
+    let content_padding = tokens.details_column_padding * 2.0
+        + if column == ColumnId::Name {
+            // 名称单元格前面还有一个图标格：不加上它，自适应会把名字截掉一截。
+            tokens.details_row_icon_size + tokens.icon_gap
+        } else {
+            0.0
+        };
     let max = if column == ColumnId::Name {
         ColumnWidths::NAME_MAX
     } else {
@@ -121,7 +150,8 @@ pub(in crate::explorer) fn autofit_width(
         &measure,
         tokens.details_header_font_size,
         tokens.file_font_size,
-        padding,
+        header_padding,
+        content_padding,
         ColumnWidths::MIN,
         max,
     )

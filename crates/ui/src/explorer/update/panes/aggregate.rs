@@ -23,6 +23,8 @@ impl ExplorerView {
         self.this_pc_selected = None;
         self.this_pc_hover = None;
         self.this_pc_last_press = None;
+        // 页面重新进入时没有键盘锚点；留着上次的格子会让方向键从旧位置起步。
+        *self.focus_area.this_pc_focused.borrow_mut() = None;
         // 聚合页没有可监听的文件系统目录。
         self.watch = None;
         self.reveal_nav = false;

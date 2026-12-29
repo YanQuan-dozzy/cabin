@@ -352,7 +352,7 @@ impl ExplorerView {
     ///
     /// 先恢复 / 置前窗口（本函数跑在窗口所属的 UI 线程上）；
     /// 多目标规则与命令行启动一致：Win11 每个目标一个标签并各带自己的选区，
-    /// Win10 只打开第一个并在状态栏提示。
+    /// Win10 当前窗口打开第一个，其余各开一个窗口（与原生一致）。
     pub(in crate::explorer) fn open_external_paths(
         &mut self,
         request: cabin_core::cli::OpenRequest,
@@ -367,7 +367,7 @@ impl ExplorerView {
         if launch.is_empty() {
             return;
         }
-        let (targets, dropped) = launch_tab_targets(&launch, self.tabs_visible());
+        let (targets, extra_targets) = launch_window_targets(&launch, self.tabs_visible());
         if self.tabs_visible() {
             for target in targets {
                 let location = EntryId::from_path(Arc::from(target.dir.as_path()));
@@ -378,16 +378,18 @@ impl ExplorerView {
                     }
                 }
             }
-        } else if let Some(target) = targets.first() {
-            self.navigate(target.dir.clone(), context);
-            // 加载完成时才用得上：这个观感只有一个标签，选区挂在当前标签上即可。
-            self.pending_reveal = target.files.clone();
-        }
-        if dropped > 0 {
-            self.notice = Some(tr_args(
-                "当前观感没有标签页，只打开了第一个位置；另有 {count} 个未打开",
-                &[("count", &dropped.to_string())],
-            ));
+        } else {
+            if let Some(target) = targets.first() {
+                self.navigate(target.dir.clone(), context);
+                // 加载完成时才用得上：这个观感只有一个标签，选区挂在当前标签上即可。
+                self.pending_reveal = target.files.clone();
+            }
+            for target in extra_targets {
+                let _ = context.open_window::<ExplorerView>(Startup::launch(
+                    launch_target_request(target),
+                    Vec::new(),
+                ));
+            }
         }
     }
     pub(in crate::explorer) fn select_tab(&mut self, index: usize, context: &ComponentContext<Self>) {

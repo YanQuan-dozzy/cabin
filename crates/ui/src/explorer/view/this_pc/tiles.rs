@@ -1,5 +1,14 @@
 use super::*;
 
+/// 只有键盘导航落到格子上的焦点才触发选中。
+///
+/// 鼠标按下时 WinUI 的 `AllowFocusOnInteraction` 会把焦点落到容器里第一个可聚焦格子
+/// 而不是被点的那个；如果连这种焦点也当成选中，单击磁盘会先选中首项（Win10 上是
+/// 「3D 对象」）并清掉双击计时，双击要按三次才进得去。
+pub(in crate::explorer) fn this_pc_focus_selects(state: ElementFocusState) -> bool {
+    state == ElementFocusState::Keyboard
+}
+
 impl ExplorerView {
     pub(in crate::explorer) fn this_pc_focus_targets(&self, ids: &[EntryId]) -> Vec<(EntryId, ElementRef<Border>)> {
         let mut rows = self.focus_area.this_pc_rows.borrow_mut();
@@ -316,7 +325,14 @@ impl ExplorerView {
             let focused = Rc::clone(&self.focus_area.this_pc_focused);
             let location = location.clone();
             let sender = sender.clone();
-            Callback::new(move |_: FocusEventInfo| {
+            Callback::new(move |info: FocusEventInfo| {
+                // 只有键盘导航（Tab / 方向键 / F6）带来的焦点才更新选中。
+                // 鼠标按下时 WinUI 会把焦点落到容器里第一个可聚焦格子而不是被点的那个，
+                // 照单全收会先把选中抢到首项（例如「3D 对象」）并清掉双击计时，
+                // 双击磁盘就要点三次才进得去。被点的格子由 focus_on_pointer_release 接管焦点。
+                if !this_pc_focus_selects(info.state) {
+                    return;
+                }
                 *focused.borrow_mut() = Some(location.clone());
                 let _ = sender.send(Msg::ThisPcKeyboardFocus(location.clone()));
             })
@@ -341,6 +357,9 @@ impl ExplorerView {
             .is_tab_stop(true)
             .use_system_focus_visuals(true)
             .allow_focus_on_interaction(true)
+            // 鼠标点击的焦点落到被点的格子上，而不是容器里的第一个格子；
+            // 以 Pointer 状态聚焦，不出现键盘焦点框（与原生单击一致）。
+            .focus_on_pointer_release(true)
             .on_got_focus(got_focus)
             .on_lost_focus(lost_focus)
             .background(color(file_selection_background(

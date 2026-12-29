@@ -1174,6 +1174,12 @@ pub enum Msg {
     ActivityClear,
     /// 文件哈希对话框：后台算完六种摘要后回来。
     OpenHashes,
+    /// 哈希读盘进度：已读字节与打开文件时拿到的总字节（取不到时为 0）。
+    HashesProgress {
+        token: u64,
+        read: u64,
+        total: u64,
+    },
     HashesDone {
         token: u64,
         result: Result<cabin_core::hash::HashResults, String>,

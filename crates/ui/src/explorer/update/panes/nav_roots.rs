@@ -163,6 +163,11 @@ impl ExplorerView {
         if reasons.contains(NavRootReasons::WSL_DISTROS) {
             self.load_wsl_places(context);
         }
+        // 库清单也是 Shell 命名空间的一部分：展开着就跟着重读，新建 / 删除库会在
+        // 通知到达后约 600ms 内反映到导航窗格。
+        if self.nav_libraries_expanded {
+            self.load_library_places(context);
+        }
     }
 
     /// Shell 命名空间变化后的全量重读：保留旧入口，等价于 [`Self::refresh_nav_roots`]
@@ -271,10 +276,11 @@ impl ExplorerView {
 
     /// 问 Shell 要导航窗格「库」节点的子项（显示名 + 默认保存位置）。
     ///
-    /// 只在第一次展开时问一次：库清单变化（新建 / 删除库）走 Shell 命名空间通知，
-    /// 收起再展开不重复枚举。失败后保持空列表，下次展开再试。
+    /// 每次展开、以及展开状态下收到 Shell 命名空间变化时重读：库是用户可以在资源管理器里
+    /// 新建 / 删除的，只读一次会让清单一直停在首次展开那一刻。重读期间保留上一次的清单，
+    /// 新结果到达后再整份替换，不会先空一下。失败后保持空列表，下次展开再试。
     pub(in crate::explorer) fn load_library_places(&mut self, context: &ComponentContext<Self>) {
-        if !self.library_places.is_empty() || self.library_places_load.is_some() {
+        if self.library_places_load.is_some() {
             return;
         }
         let Some(host) = self.shell.clone() else {
@@ -292,6 +298,7 @@ impl ExplorerView {
     ) {
         self.library_places_load = None;
         match result {
+            Ok(places) if places == self.library_places && !places.is_empty() => {}
             Ok(places) if !places.is_empty() => {
                 self.load_nav_icon_batch(places.iter().map(|place| place.path.as_path()), &[], context);
                 self.library_places = places;

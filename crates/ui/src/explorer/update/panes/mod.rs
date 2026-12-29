@@ -333,6 +333,9 @@ impl ExplorerView {
                 // 点击即选中：原生单击就高亮，双击才进入。之前这里没有视觉反馈，
                 // 点一下像是没反应。
                 self.select_this_pc_tile(&location);
+                // 键盘锚点跟着点击走：焦点由格子的 focus_on_pointer_release 挪过来，
+                // 方向键 / 菜单键随后从被点的格子开始，而不是从页面上次留下的焦点开始。
+                *self.focus_area.this_pc_focused.borrow_mut() = Some(location.clone());
                 let now = Instant::now();
                 let double = matches!(
                     &self.this_pc_last_press,

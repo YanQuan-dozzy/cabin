@@ -499,8 +499,6 @@ pub(crate) const ENGLISH: &[(&str, &str)] = &[
      "Command-line switch \"{name}\" is missing a path; it was ignored"),
     ("命令行开关「{name}」暂不支持，已按普通参数处理",
      "Command-line switch \"{name}\" is not supported yet; it was handled as a plain argument"),
-    ("当前观感没有标签页，只打开了第一个位置；另有 {count} 个未打开",
-     "This look has no tabs, so only the first location was opened; {count} more were skipped"),
     // SH-7：自定义文件夹的失败提示。
     ("这个位置不能自定义文件夹", "This location cannot be customized"),
     ("Shell 线程不可用，无法打开文件夹自定义",
@@ -556,8 +554,6 @@ pub(crate) const ENGLISH: &[(&str, &str)] = &[
      "Invalid regular expression: character range is reversed"),
     ("正则表达式有误：反斜杠后面缺少字符",
      "Invalid regular expression: trailing backslash"),
-    ("正则表达式有误：不支持词边界断言",
-     "Invalid regular expression: word boundaries are not supported"),
     ("正则表达式过于复杂", "The regular expression is too complex"),
 
     // —— 对话框 ——
@@ -1372,6 +1368,7 @@ pub(crate) const ENGLISH: &[(&str, &str)] = &[
     ("文件哈希…", "File hashes…"),
     ("文件哈希", "File hashes"),
     ("正在计算哈希…", "Calculating hashes…"),
+    ("已读取 {read} / {total}（{percent}%）", "Read {read} / {total} ({percent}%)"),
     ("与 {algorithm} 匹配", "Matches {algorithm}"),
     ("没有匹配的算法", "No matching algorithm"),
     ("粘贴摘要以比对", "Paste a hash to compare"),

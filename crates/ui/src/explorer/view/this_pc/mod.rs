@@ -93,6 +93,16 @@ mod layout_tests {
         assert!(tokens.drive_tile_bar_height > tokens.drive_bar_height);
     }
 
+    /// 只有键盘导航的焦点才选中格子。鼠标按下时 WinUI 会把焦点落到容器里的第一个
+    /// 可聚焦格子，若 Pointer 焦点也参与选中，单击磁盘会先选中首项并清掉双击计时。
+    #[test]
+    fn only_keyboard_focus_selects_a_this_pc_tile() {
+        assert!(tiles::this_pc_focus_selects(ElementFocusState::Keyboard));
+        assert!(!tiles::this_pc_focus_selects(ElementFocusState::Pointer));
+        assert!(!tiles::this_pc_focus_selects(ElementFocusState::Programmatic));
+        assert!(!tiles::this_pc_focus_selects(ElementFocusState::Unfocused));
+    }
+
     #[test]
     fn room_width_splits_available_space_evenly() {
         // n 个格子平分「可用宽度减去 (n-1) 条间距」。

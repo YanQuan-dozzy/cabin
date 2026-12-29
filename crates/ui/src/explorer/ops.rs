@@ -197,20 +197,26 @@ fn select_in(targets: &mut Vec<LaunchTarget>, parent: &Path, file: &Path) {
     }
 }
 
-/// 命令行一次给出多个目标时，实际打开哪些、丢弃多少个。
+/// 命令行一次给出多个目标时怎么分：有标签条就全塞进当前窗口的各标签；没有标签条
+/// 时当前窗口打开**第一个**，其余各开一个窗口（与原生资源管理器一致）。
 ///
-/// 命令行启动的多目标规则：
-/// - Win11（有标签条）：每个目标一个标签，各自恢复自己的待选文件；
-/// - Win10（没有标签条）：只打开**第一个**目标，其余丢弃并在状态栏提示
-///   （原生在这种情况下开多个窗口，本程序不替用户开一堆窗口）。
-pub(in crate::explorer) fn launch_tab_targets(
+/// 返回 `(当前窗口的目标, 需要另开窗口的目标)`。
+pub(in crate::explorer) fn launch_window_targets(
     plan: &[LaunchTarget],
     tabs_visible: bool,
-) -> (&[LaunchTarget], usize) {
+) -> (&[LaunchTarget], &[LaunchTarget]) {
     if tabs_visible || plan.len() <= 1 {
-        (plan, 0)
+        (plan, &[])
     } else {
-        (&plan[..1], plan.len() - 1)
+        (&plan[..1], &plan[1..])
+    }
+}
+
+/// 把另开窗口的目标拼成一次独立的启动请求（窗口里照样带上待选文件）。
+pub(in crate::explorer) fn launch_target_request(target: &LaunchTarget) -> cabin_core::cli::OpenRequest {
+    cabin_core::cli::OpenRequest {
+        paths: vec![target.dir.clone()],
+        select: target.files.clone(),
     }
 }
 
